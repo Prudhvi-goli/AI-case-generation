@@ -19,10 +19,10 @@ from core.config import DEFAULT_MODELS
 MAX_INLINE_BYTES = 18 * 1024 * 1024
 FALLBACK_LADDER = [
     "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
     "gemini-3.6-flash",
-    "gemini-3.7-flash",
     "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.7-flash",
     "gemini-4-hydrogen",
 ]
 EXCLUDED_MODEL_MARKERS = ("embedding", "image", "nano-banana", "omni")
@@ -321,17 +321,19 @@ def run_agent_turn(
     contents = _build_contents(history, intent.cleaned_prompt, attached_files)
     tools = _build_tools(tool_declarations) if intent.mode != "chat" else []
 
-    gen_config = types.GenerateContentConfig(
-        system_instruction=system_instruction,
-        temperature=0.2,
-        tools=tools or None,
-        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-        tool_config=types.ToolConfig(
-            function_calling_config=types.FunctionCallingConfig(mode=intent.function_calling_mode)
+    def _make_gen_config(fc_mode: str, allowed_names: tuple[str, ...] = ()) -> types.GenerateContentConfig:
+        fc_kwargs: dict[str, Any] = {"mode": fc_mode}
+        if allowed_names and fc_mode == "ANY":
+            fc_kwargs["allowed_function_names"] = list(allowed_names)
+        return types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            temperature=0.1 if tools else 0.2,
+            tools=tools or None,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            tool_config=types.ToolConfig(function_calling_config=types.FunctionCallingConfig(**fc_kwargs))
+            if tools
+            else None,
         )
-        if tools
-        else None,
-    )
 
     model_chain = build_model_chain(model_name, available_models, cfg.max_fallback_models)
     deadline = time.monotonic() + cfg.max_turn_seconds
@@ -339,7 +341,9 @@ def run_agent_turn(
     last_call_sig: str | None = None
 
     try:
-        for _ in range(cfg.max_tool_steps):
+        for step_idx in range(cfg.max_tool_steps):
+            step_mode = "ANY" if (step_idx == 0 and intent.forced_tool_names and tools) else intent.function_calling_mode
+            gen_config = _make_gen_config(step_mode, intent.forced_tool_names if step_idx == 0 else ())
             response, active_model, events = _generate_with_resilience(
                 client, model_chain, contents, gen_config, cfg, deadline, sleep_fn
             )
@@ -378,7 +382,7 @@ def run_agent_turn(
                 output = tool_executor(call.name, args)
                 result.tool_trace.append({"tool": call.name, "args": args, "result": output})
 
-                if call.name in ("stage_action_draft", "update_case_slide") and output.get("ok"):
+                if call.name in ("stage_action_draft", "stage_case_builder", "update_case_slide") and output.get("ok"):
                     result.staged_draft = output.get("draft")
                 elif call.name in ("commit_staged_action", "run_excel_batch") and output.get("ok"):
                     result.committed_result = output

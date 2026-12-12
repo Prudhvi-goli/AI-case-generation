@@ -17,6 +17,7 @@ from core.config import get_default_model
 from core.storage import Storage
 from ingestion.dispatcher import ingest_uploaded_file
 from ingestion.zip_parser import ingest_zip_bundle
+from ui.case_chat_summary import draft_summary_signature, render_case_chat_summary
 from ui.theme import render_empty_hero, render_file_pills, scroll_chat_to_bottom
 
 MODE_LABELS = {
@@ -223,9 +224,11 @@ def process_chat_turn(
 
 
 def render_chat_history(storage: Storage, thread_id: str) -> None:
-    """Render conversation history inside the scrollable chat pane."""
+    """Render conversation history and staged case summary inside the scrollable chat pane."""
     messages = storage.list_messages(thread_id)
-    if not messages:
+    staged = storage.get_staged_draft(thread_id)
+    has_case_draft = bool(staged and staged.get("target_id") == "case_builder")
+    if not messages and not has_case_draft:
         render_empty_hero()
         return
 
@@ -267,9 +270,13 @@ def render_chat_history(storage: Storage, thread_id: str) -> None:
             key=f"dl_chat_export_{latest_export['filename']}",
         )
 
+    if has_case_draft:
+        render_case_chat_summary(storage, thread_id, staged)
+
     last_id = messages[-1].get("id", len(messages)) if messages else 0
     open_seq = int(st.session_state.get("_drawer_open_seq", 0))
-    scroll_chat_to_bottom(f"{thread_id}:{len(messages)}:{last_id}:{open_seq}")
+    draft_sig = draft_summary_signature(staged)
+    scroll_chat_to_bottom(f"{thread_id}:{len(messages)}:{last_id}:{open_seq}:{draft_sig}")
 
 
 def ensure_case_preview_ready(
@@ -292,14 +299,19 @@ def ensure_case_preview_ready(
 
     gen_prompt = (
         "Update the active `case_builder` draft using any new details or requests from the latest messages "
-        "and attached files, preserving all unchanged slides, questions, and attachment IDs."
+        "and attached files via `update_case_slide` or `stage_case_builder`, preserving all unchanged slides, questions, and attachment IDs."
         if has_case_draft
         else "Create a complete interactive case on `case_builder` from our conversation and all attached files. "
-        "Generate relevant questions across the 5 question types (MCQ, Fill in the blanks, Mark the spot, "
+        "Generate relevant questions across the 5 question types (MCQ, Fill in the blanks, Abnormality, "
         "Jumbling, Rapid) even if none were explicitly written, assign the attached image IDs to "
-        "`thumbnail_id` and slide `image_ids`, and stage it via `stage_action_draft`."
+        "`thumbnail_id` and slide `image_ids`, and stage it via `stage_case_builder`."
     )
-    intent = parse_user_intent(gen_prompt, ui_mode="smart", locked_target="case_builder")
+    intent = parse_user_intent(
+        gen_prompt,
+        ui_mode="smart",
+        locked_target="case_builder",
+        forced_tool_names=("stage_case_builder", "update_case_slide"),
+    )
     registry = ActionRegistry(storage, thread_id, target_manager, locked_target_id="case_builder")
     context_files = _select_context_files(files, [])
 

@@ -1,4 +1,4 @@
-"""CCv2 interactive image spot-marker component for Mark the spot questions."""
+"""CCv2 interactive square-box abnormality picker for Abnormality questions."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ _SPOT_HTML = """
     <div class="spot-target" id="target" hidden style="display:none;"></div>
     <div class="spot-pin" id="pin" hidden style="display:none;"></div>
   </div>
-  <div class="spot-hint" id="hint">Click on the image to mark the spot</div>
+  <div class="spot-hint" id="hint">Click on the image to place the abnormality box</div>
 </div>
 """
 
@@ -49,22 +49,25 @@ _SPOT_CSS = """
 }
 .spot-pin {
   position: absolute;
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  background: #ef4444;
-  border: 2px solid #ffffff;
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.45);
+  width: 11%;
+  min-width: 28px;
+  max-width: 42px;
+  aspect-ratio: 1 / 1;
+  border-radius: 2px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 2px solid #ef4444;
   transform: translate(-50%, -50%);
   pointer-events: none;
+  box-sizing: border-box;
 }
 .spot-target {
   position: absolute;
-  border-radius: 999px;
-  border: 2px dashed #22c55e;
-  background: rgba(34, 197, 94, 0.16);
+  border-radius: 2px;
+  border: 2px solid #22c55e;
+  background: rgba(34, 197, 94, 0.14);
   transform: translate(-50%, -50%);
   pointer-events: none;
+  box-sizing: border-box;
 }
 .spot-hint {
   margin-top: 0.35rem;
@@ -94,11 +97,11 @@ export default function (component) {
       pin.style.top = `${pt.y_pct}%`;
       pin.hidden = false;
       pin.style.display = "block";
-      hint.textContent = "Marker placed — click Submit to check";
+      hint.textContent = "Abnormality box placed — click Submit to check";
     } else {
       pin.hidden = true;
       pin.style.display = "none";
-      hint.textContent = "Click on the image to mark the spot";
+      hint.textContent = "Click on the image to place the abnormality box";
     }
   };
 
@@ -107,9 +110,10 @@ export default function (component) {
   const tgt = data ? data.target : null;
   if (tgt && typeof tgt.x_pct === "number" && typeof tgt.y_pct === "number") {
     const r = typeof tgt.radius_pct === "number" ? tgt.radius_pct : 6.5;
+    const boxPct = Math.min(16, Math.max(10, r * 1.6));
     target.style.left = `${tgt.x_pct}%`;
     target.style.top = `${tgt.y_pct}%`;
-    target.style.width = `${r * 2}%`;
+    target.style.width = `${boxPct}%`;
     target.style.aspectRatio = "1 / 1";
     target.hidden = false;
     target.style.display = "block";

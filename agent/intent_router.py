@@ -26,10 +26,14 @@ class IntentDecision:
     strict_target_lock: bool
     allow_auto_commit: bool
     cleaned_prompt: str
+    forced_tool_names: tuple[str, ...] = ()
 
 
 def parse_user_intent(
-    prompt: str, ui_mode: str = "smart", locked_target: str | None = None
+    prompt: str,
+    ui_mode: str = "smart",
+    locked_target: str | None = None,
+    forced_tool_names: tuple[str, ...] = (),
 ) -> IntentDecision:
     """Resolve UI mode, target lock, and slash commands into tool trigger settings."""
     stripped = prompt.strip()
@@ -74,6 +78,7 @@ def parse_user_intent(
         strict_target_lock=strict_lock,
         allow_auto_commit=is_auto,
         cleaned_prompt=cleaned,
+        forced_tool_names=tuple(forced_tool_names),
     )
 
 
@@ -130,7 +135,7 @@ def build_system_instruction(
         "4. Include `source_map` citing the file or spreadsheet row for each extracted field.\n"
         "5. Use `query_spreadsheet_rows` to inspect Excel rows before running or proposing `run_excel_batch`.\n"
         "6. If the user asks to create a new form or provides a template form without a matching target, call `create_custom_target` (or `fill_uploaded_template` for .docx/.xlsx templates) unless Target Lock prevents switching.\n"
-        "7. When creating a case/course (even if the user provides only images without writing questions), stage it on `case_builder` via `stage_action_draft` (pass `fields.slides` as a JSON array of slide objects, and inside each slide pass `questions` as a JSON array of question objects—never JSON-encoded strings). Required case fields: `case_name`, `case_category` (MUST be one of: `Chest`, `Gastrointestinal`, `Liver`, `Genitourinary`, `Vascular`, `Lymphatics`, `Trauma`, `Venous`, `Bleed`, `Women’s health`, `Men’s health`, `Bundle`), `thumbnail_id` (ONE attached image `id` only), `case_description` (up to 2000 chars), and `slides`. On follow-up edits to a specific slide or adding/editing/removing a question, prefer calling `update_case_slide` for that slide so unrelated slides stay untouched. Each slide can hold multiple `image_ids` shown across its questions, EXCEPT abnormality/`Mark the spot` questions which carry their own specific `image_id`/`hotspot.image_id`. Question formats (include ALL required fields): `MCQ` (`options`: array of 2-4 choices, `answer`), `Fill in the blanks` (`accepted_answers`: array of 1+ strings), `Mark the spot` (`hotspot: {image_id, x_pct, y_pct, radius_pct}`), `Jumbling` (`pairs: [{left, right}, ...]` with at least 2 pairs, or equal-length `left_items` + `correct_order`), `Rapid` (`items: [{statement: '... ______ ...', answer: '...'}]`, `seconds_per_item`: default 10 or user-requested seconds). Use only exact `[Attachment id=...]` IDs.\n"
+        "7. When creating a case/course (even if the user provides only images without writing questions), prefer calling the strongly-typed `stage_case_builder` tool (with native JSON arrays/objects matching its schema) using: `case_name`, `case_category` (MUST be one of: `Chest`, `Gastrointestinal`, `Liver`, `Genitourinary`, `Vascular`, `Lymphatics`, `Trauma`, `Venous`, `Bleed`, `Women’s health`, `Men’s health`, `Bundle`), `thumbnail_id` (ONE attached image `id` only), `case_description` (up to 2000 chars), and `slides`. On follow-up edits to a specific slide or adding/editing/removing a question, call `update_case_slide` for that slide so unrelated slides stay untouched. Each slide can hold multiple `image_ids` shown across its questions, EXCEPT `Abnormality` questions which carry their own specific `image_id`/`hotspot.image_id`. Include ALL required fields per type: `MCQ` (`options`: 2-4 choices, `answer`), `Fill in the blanks` (`accepted_answers`: 1+ strings), `Abnormality` (`hotspot: {image_id, x_pct, y_pct, radius_pct}`), `Jumbling` (`pairs: [{left, right}, ...]` with 2+ pairs), `Rapid` (`items: [{statement: '... ______ ...', answer: '...'}]`, `seconds_per_item`: default 10 or user-requested seconds). Use only exact `[Attachment id=...]` IDs.\n"
         "8. If the user asks to modify or update an already-saved record, call `get_target_schema` to inspect `recent_records` and pass its `record_id` to `stage_action_draft` or `commit_staged_action`.\n"
         f"9. {commit_rule}"
         f"{hint}{draft_ctx}"

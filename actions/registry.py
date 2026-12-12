@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Callable
 
-from actions.case_api import find_incomplete_questions
+from actions.case_api import CASE_CATEGORIES, SUPPORTED_QUESTION_TYPES, find_incomplete_questions
 from actions.exporters import export_document
 from actions.local_targets import TargetManager
 from actions.template_engine import fill_template_file
@@ -16,6 +16,94 @@ from ingestion.excel_parser import query_spreadsheet_index
 
 BatchHandler = Callable[..., dict[str, Any]]
 ExportHandler = Callable[..., dict[str, Any]]
+
+_CASE_QUESTION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "question_no": {"type": "integer", "description": "1-based question number on the slide."},
+        "question_type": {
+            "type": "string",
+            "enum": list(SUPPORTED_QUESTION_TYPES),
+            "description": "One of the 5 exact question types.",
+        },
+        "question": {"type": "string", "description": "Clear question stem or prompt text."},
+        "options": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Required for MCQ: 2 to 4 answer choice strings.",
+        },
+        "answer": {"type": "string", "description": "Required for MCQ: exact matching choice string."},
+        "correct_index": {"type": "integer", "description": "Optional MCQ 0-based option index."},
+        "accepted_answers": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Required for Fill in the blanks: 1+ accepted short answers.",
+        },
+        "image_id": {
+            "type": "string",
+            "description": "Required for Abnormality: exact 10-char attachment ID of the abnormality image.",
+        },
+        "hotspot": {
+            "type": "object",
+            "properties": {
+                "image_id": {"type": "string"},
+                "x_pct": {"type": "number", "description": "Horizontal percentage 0-100."},
+                "y_pct": {"type": "number", "description": "Vertical percentage 0-100."},
+                "radius_pct": {"type": "number", "description": "Match square half-size percentage (e.g. 6.5 to 12.0)."},
+            },
+            "required": ["image_id", "x_pct", "y_pct"],
+            "description": "Required for Abnormality: target coordinate box.",
+        },
+        "pairs": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"left": {"type": "string"}, "right": {"type": "string"}},
+                "required": ["left", "right"],
+            },
+            "description": "Required for Jumbling: at least 2 left-to-right matching pairs.",
+        },
+        "left_items": {"type": "array", "items": {"type": "string"}},
+        "correct_order": {"type": "array", "items": {"type": "string"}},
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "statement": {"type": "string", "description": "Statement with blank ______."},
+                    "answer": {"type": "string", "description": "Short expected answer."},
+                },
+                "required": ["statement", "answer"],
+            },
+            "description": "Required for Rapid: 1+ timed dash items.",
+        },
+        "seconds_per_item": {
+            "type": "integer",
+            "description": "Rapid countdown seconds per item (default 10).",
+        },
+        "explanation": {"type": "string", "description": "Concise teaching explanation."},
+    },
+    "required": ["question_no", "question_type", "question", "explanation"],
+}
+
+_CASE_SLIDE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "slide_no": {"type": "integer"},
+        "slide_title": {"type": "string"},
+        "description": {"type": "string", "description": "Slide clinical or imaging findings."},
+        "image_ids": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Exact 10-char attachment IDs for slide reference images.",
+        },
+        "questions": {
+            "type": "array",
+            "items": _CASE_QUESTION_SCHEMA,
+        },
+    },
+    "required": ["slide_no", "slide_title", "description", "image_ids", "questions"],
+}
 
 
 class ActionRegistry:
@@ -173,7 +261,7 @@ class ActionRegistry:
                         },
                         "questions": {
                             "type": "array",
-                            "items": {"type": "object"},
+                            "items": _CASE_QUESTION_SCHEMA,
                             "description": "Questions to append/merge (or replace if replace_questions=true).",
                         },
                         "replace_questions": {
@@ -207,6 +295,40 @@ class ActionRegistry:
                 },
             },
         ]
+
+        if self.locked_target_id in (None, "case_builder"):
+            declarations.append(
+                {
+                    "name": "stage_case_builder",
+                    "description": (
+                        "Strictly typed tool to create or replace an interactive multi-slide medical case (`case_builder`). "
+                        "Use `update_case_slide` for surgical single-slide or question edits."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "case_name": {"type": "string", "description": "Case title."},
+                            "case_category": {
+                                "type": "string",
+                                "enum": list(CASE_CATEGORIES),
+                                "description": "Exact medical category from the allowed list.",
+                            },
+                            "thumbnail_id": {
+                                "type": "string",
+                                "description": "Exact 10-char attachment ID of ONE thumbnail image.",
+                            },
+                            "case_description": {
+                                "type": "string",
+                                "description": "Clinical history / overview up to 2000 characters.",
+                            },
+                            "slides": {"type": "array", "items": _CASE_SLIDE_SCHEMA},
+                            "record_id": {"type": "integer", "description": "Optional saved case ID to update."},
+                            "notes": {"type": "string"},
+                        },
+                        "required": ["case_name", "case_category", "case_description", "slides"],
+                    },
+                }
+            )
 
         if self.batch_handler:
             declarations.append(
@@ -345,6 +467,22 @@ class ActionRegistry:
         if tool_name == "stage_action_draft":
             return self._stage_draft(args)
 
+        if tool_name == "stage_case_builder":
+            fields = {
+                k: args[k]
+                for k in ("case_name", "case_category", "thumbnail_id", "case_description", "slides")
+                if k in args and args[k] is not None
+            }
+            return self._stage_draft(
+                {
+                    "target_id": "case_builder",
+                    "record_id": args.get("record_id"),
+                    "fields": fields,
+                    "source_map": args.get("source_map") or {},
+                    "notes": args.get("notes") or "Staged structured case via stage_case_builder.",
+                }
+            )
+
         if tool_name == "update_case_slide":
             return self._update_case_slide(args)
 
@@ -398,14 +536,20 @@ class ActionRegistry:
         return {"ok": False, "error": f"Unknown or disabled tool `{tool_name}`."}
 
     def _stage_draft(self, args: dict[str, Any]) -> dict[str, Any]:
-        target_id = str(args.get("target_id", ""))
+        raw_fields = dict(args.get("fields") or {})
+        target_id = str(args.get("target_id") or "").strip()
+        if not target_id:
+            target_id = str(raw_fields.pop("target_id", "") or "").strip()
+        if not target_id and self.locked_target_id:
+            target_id = self.locked_target_id
+        if not target_id and any(k in raw_fields for k in ("slides", "slides_json", "case_name")):
+            target_id = "case_builder"
         if lock_err := self._check_target_lock(target_id):
             return lock_err
         adapter = self.target_manager.get_adapter(target_id)
         if not adapter:
             return {"ok": False, "error": f"Unknown target `{target_id}`."}
 
-        raw_fields = dict(args.get("fields") or {})
         record_id = args.get("record_id")
         diffs: list[dict[str, Any]] = []
         existing_draft = self.storage.get_staged_draft(self.thread_id) if record_id is None else None
@@ -416,10 +560,10 @@ class ActionRegistry:
                 return {"ok": False, "error": f"Saved record #{record_id} not found for `{target_id}`."}
             merged_raw = {**existing["data"], **raw_fields}
             if target_id == "case_builder":
-                valid_ids = {
-                    f["id"] for f in self.storage.list_files(self.thread_id) if f.get("category") == "image"
-                }
-                cleaned, auto_missing, warnings = adapter.validate(merged_raw, valid_file_ids=valid_ids)
+                img_files = [f for f in self.storage.list_files(self.thread_id) if f.get("category") == "image"]
+                valid_ids = {f["id"] for f in img_files}
+                name_map = {f["filename"].lower(): f["id"] for f in img_files}
+                cleaned, auto_missing, warnings = adapter.validate(merged_raw, valid_file_ids=valid_ids, name_to_id=name_map)
             else:
                 cleaned, auto_missing, warnings = adapter.validate(merged_raw)
             for k, new_v in cleaned.items():
@@ -433,10 +577,10 @@ class ActionRegistry:
                 else raw_fields
             )
             if target_id == "case_builder" and hasattr(adapter, "validate"):
-                valid_ids = {
-                    f["id"] for f in self.storage.list_files(self.thread_id) if f.get("category") == "image"
-                }
-                cleaned, auto_missing, warnings = adapter.validate(merged_fields, valid_file_ids=valid_ids)
+                img_files = [f for f in self.storage.list_files(self.thread_id) if f.get("category") == "image"]
+                valid_ids = {f["id"] for f in img_files}
+                name_map = {f["filename"].lower(): f["id"] for f in img_files}
+                cleaned, auto_missing, warnings = adapter.validate(merged_fields, valid_file_ids=valid_ids, name_to_id=name_map)
             else:
                 cleaned, auto_missing, warnings = adapter.validate(merged_fields)
             diffs = adapter.preview_diff(cleaned)

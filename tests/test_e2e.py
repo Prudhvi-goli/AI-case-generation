@@ -335,15 +335,12 @@ class TestStreamlitAppE2E(unittest.TestCase):
             at.session_state[f"pv_spot_ccv2_{tid}_1_0"] = {"point": {"x_pct": 34.0, "y_pct": 38.0}}
             at.run()
             at.button(key=f"pv_submit_{tid}_1_0").click().run()
-            self.assertTrue(any("Spot matched!" in s.value for s in at.success))
+            self.assertTrue(any("Abnormality matched!" in s.value for s in at.success))
 
             at.button(key=f"pv_slide_tab_{tid}_2").click().run()
-            caps_s3 = " ".join(c.value for c in at.caption)
-            self.assertIn("Fixed (Left)", caps_s3)
-            self.assertIn("Match Position (Right)", caps_s3)
-            at.button(key=f"pv_j_up_{tid}_2_0_2").click().run()
-            at.button(key=f"pv_j_up_{tid}_2_0_1").click().run()
-            at.button(key=f"pv_j_up_{tid}_2_0_2").click().run()
+            self.assertEqual(len(at.exception), 0)
+            at.session_state[f"pv_jumble_{tid}_2_0"] = {"order": ["Access", "Coil", "Confirm"]}
+            at.run()
             at.button(key=f"pv_submit_{tid}_2_0").click().run()
             self.assertTrue(any("All 3 / 3 positions matched!" in s.value for s in at.success))
 
@@ -568,7 +565,7 @@ class TestStreamlitAppE2E(unittest.TestCase):
             at.session_state[f"pv_spot_ccv2_{tid}_0_1"] = {"point": {"x_pct": 40.0, "y_pct": 50.0}}
             at.run()
             at.button(key=f"pv_submit_{tid}_0_1").click().run()
-            self.assertTrue(any("Spot matched!" in s.value for s in at.success))
+            self.assertTrue(any("Abnormality matched!" in s.value for s in at.success))
             at.button(key=f"pv_spot_clear_{tid}_0_1").click().run()
             self.assertTrue(at.button(key=f"pv_submit_{tid}_0_1").disabled)
 
@@ -665,6 +662,88 @@ class TestStreamlitAppE2E(unittest.TestCase):
             at.sidebar.button(key=f"load_case_prev_{saved_after[0]['id']}").click().run()
             self.assertEqual(at.session_state["active_view"], "preview")
             self.assertEqual(len(at.exception), 0)
+
+    def test_chat_drawer_renders_slide_question_list_and_spot_overlay(self) -> None:
+        from actions.local_targets import TargetManager as TM
+        from actions.registry import ActionRegistry
+        from ui.samples import load_sample_pack
+
+        storage = Storage(self.db_path)
+        tid = storage.ensure_default_thread()
+        with (
+            patch.dict(os.environ, {"AI_POC_DB_PATH": str(self.db_path)}, clear=False),
+            patch("core.config.UPLOAD_DIR", self.upload_dir),
+            patch("ingestion.dispatcher.UPLOAD_DIR", self.upload_dir),
+            patch("ui.samples.UPLOAD_DIR", self.upload_dir),
+            patch("ui.chat_view._cached_models", return_value=["gemini-3.5-flash"]),
+            patch("core.config.resolve_api_key", return_value="test-key"),
+        ):
+            files = load_sample_pack(storage, tid, upload_dir=self.upload_dir)
+            img_id = next(f["id"] for f in files if f["category"] == "image")
+            reg = ActionRegistry(storage, tid, TM(storage))
+            staged = reg.execute(
+                "stage_action_draft",
+                {
+                    "target_id": "case_builder",
+                    "fields": {
+                        "case_name": "GDA Pseudoaneurysm Chat Review",
+                        "case_category": "Vascular",
+                        "thumbnail_id": img_id,
+                        "case_description": "Full vascular case review in chat.",
+                        "slides": [
+                            {
+                                "slide_no": 1,
+                                "slide_title": "Slide 1",
+                                "description": "Baseline CT evaluation.",
+                                "image_ids": [img_id],
+                                "questions": [
+                                    {"question_type": "MCQ", "question": "Diagnosis?", "options": ["PSA", "Cyst"], "answer": "PSA"},
+                                    {"question_type": "Fill in the blanks", "question": "Vessel is ______.", "accepted_answers": ["GDA"]},
+                                ],
+                            },
+                            {
+                                "slide_no": 2,
+                                "slide_title": "Slide 2",
+                                "description": "Angiogram abnormality check.",
+                                "image_ids": [img_id],
+                                "questions": [
+                                    {
+                                        "question_type": "Mark the spot",
+                                        "question": "Locate the pseudoaneurysm.",
+                                        "image_id": img_id,
+                                        "hotspot": {"image_id": img_id, "x_pct": 33.6, "y_pct": 38.4, "radius_pct": 8.0},
+                                    },
+                                    {
+                                        "question_type": "Rapid",
+                                        "question": "Rapid check",
+                                        "seconds_per_item": 15,
+                                        "items": [{"statement": "First-line fix is ______.", "answer": "coiling"}],
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                },
+            )
+            self.assertTrue(staged["ok"])
+
+            at = AppTest.from_file(str(APP_ROOT / "app.py"), default_timeout=20)
+            at.session_state["active_thread_id"] = tid
+            at.session_state["session_gemini_key"] = "test-key"
+            at.run()
+            at.button(key="create_case_ai_btn").click().run()
+            self.assertEqual(len(at.exception), 0, f"Chat summary drawer crashed: {at.exception}")
+
+            all_md = " ".join(m.value for m in at.markdown)
+            all_cap = " ".join(c.value for c in at.caption)
+            self.assertIn("GDA Pseudoaneurysm Chat Review", all_md)
+            self.assertIn("Full vascular case review in chat.", all_md)
+            self.assertIn("Baseline CT evaluation.", all_md)
+            self.assertIn("Angiogram abnormality check.", all_md)
+            self.assertIn("Diagnosis?", all_md)
+            self.assertIn("Locate the pseudoaneurysm.", all_md)
+            self.assertIn("Target point: X = 33.6%, Y = 38.4%", all_cap)
+            self.assertIn("Timer: 15s per item", all_cap)
 
 
 if __name__ == "__main__":

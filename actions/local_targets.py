@@ -380,7 +380,7 @@ class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
             name="Interactive Case Builder",
             description=(
                 "Multi-slide case with case_name, case_category, thumbnail_id, case_description, "
-                "and slides_json supporting MCQ, Fill in the blanks, Mark the spot, Jumbling, and Rapid."
+                "and slides_json supporting MCQ, Fill in the blanks, Abnormality, Jumbling, and Rapid."
             ),
             target_type="case",
             fields=[
@@ -401,12 +401,15 @@ class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
         self,
         payload: dict[str, Any],
         valid_file_ids: set[str] | None = None,
+        name_to_id: dict[str, str] | None = None,
     ) -> tuple[dict[str, Any], list[str], list[str]]:
         normalized = dict(payload)
         source_thread_id = str(normalized.pop("source_thread_id", "") or "").strip()
         normalized.pop("case_json", None)
         if "case_category" not in normalized and "category" in normalized:
             normalized["case_category"] = normalized.pop("category")
+        if "thumbnail_id" not in normalized and "thumbnail" in normalized:
+            normalized["thumbnail_id"] = normalized.pop("thumbnail")
         if "slides" in normalized:
             normalized["slides_json"] = normalized.pop("slides")
         if isinstance(normalized.get("slides_json"), (list, dict)):
@@ -422,6 +425,7 @@ class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
                     "slides_json": cleaned.get("slides_json") or "[]",
                 },
                 valid_file_ids=valid_file_ids,
+                name_to_id=name_to_id,
             )
             cleaned["case_category"] = norm_case["category"]
             if cleaned.get("case_description"):

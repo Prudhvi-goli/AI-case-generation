@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import uuid
@@ -11,12 +12,12 @@ from pydantic import BaseModel, Field
 
 from core.storage import Storage
 
-QuestionType = Literal["MCQ", "Fill in the blanks", "Mark the spot", "Jumbling", "Rapid"]
+QuestionType = Literal["MCQ", "Fill in the blanks", "Abnormality", "Jumbling", "Rapid"]
 
 SUPPORTED_QUESTION_TYPES: tuple[str, ...] = (
     "MCQ",
     "Fill in the blanks",
-    "Mark the spot",
+    "Abnormality",
     "Jumbling",
     "Rapid",
 )
@@ -126,17 +127,17 @@ def _normalize_question_type(raw_type: Any, q: dict[str, Any]) -> QuestionType:
     if text in {"fill in the blanks", "fill_in_the_blanks", "fill", "blank"}:
         return "Fill in the blanks"
     if text in {"mark the spot", "mark_the_spot", "hotspot", "spot", "abnormality"}:
-        return "Mark the spot"
+        return "Abnormality"
     if text in {"jumbling", "jumble", "order", "ordering", "sequence"}:
         return "Jumbling"
     if text in {"rapid", "rapid fire", "rapid_fire", "true/false", "tf"}:
         return "Rapid"
     if q.get("items"):
         return "Rapid"
-    if q.get("correct_order"):
+    if q.get("correct_order") or q.get("pairs"):
         return "Jumbling"
     if q.get("hotspot"):
-        return "Mark the spot"
+        return "Abnormality"
     if q.get("accepted_answers"):
         return "Fill in the blanks"
     return "MCQ"
@@ -147,32 +148,85 @@ def _normalize_question(
     idx: int,
     valid_file_ids: set[str] | None,
     warnings: list[str],
+    name_to_id: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
+    def _resolve_ref(val: Any) -> str:
+        text = str(val or "").strip()
+        if not text:
+            return ""
+        if name_to_id and text not in (valid_file_ids or set()):
+            mapped = name_to_id.get(text.lower()) or name_to_id.get(text.rsplit("/", 1)[-1].lower())
+            if mapped:
+                return mapped
+        return text
+
     if isinstance(raw_q, str) and raw_q.strip():
         return CaseQuestion(question_no=idx + 1, question_type="MCQ", question=raw_q.strip()).model_dump()
     if not isinstance(raw_q, dict):
         return None
-    q_text = str(raw_q.get("question") or "").strip()
+    q_text = str(
+        raw_q.get("question")
+        or raw_q.get("question_text")
+        or raw_q.get("prompt")
+        or raw_q.get("stem")
+        or raw_q.get("title")
+        or ""
+    ).strip()
     if not q_text:
         return None
 
     q_type = _normalize_question_type(raw_q.get("question_type"), raw_q)
-    options = [str(o).strip() for o in (raw_q.get("options") or []) if str(o).strip()]
+    raw_opts = raw_q.get("options") if raw_q.get("options") is not None else raw_q.get("choices")
+    options = list(dict.fromkeys(str(o).strip() for o in (raw_opts or []) if str(o).strip()))
     answer = raw_q.get("answer")
-    correct_idx = raw_q.get("correct_index")
+    if answer is None:
+        answer = raw_q.get("correct_answer") if raw_q.get("correct_answer") is not None else raw_q.get("correct_option")
+    raw_ci = raw_q.get("correct_index")
+    correct_idx: int | None = None
+    if isinstance(raw_ci, int) and not isinstance(raw_ci, bool):
+        correct_idx = raw_ci
+    elif isinstance(raw_ci, str) and raw_ci.strip().isdigit():
+        correct_idx = int(raw_ci.strip())
     if q_type == "MCQ":
-        if correct_idx is None and isinstance(answer, str) and answer in options:
-            correct_idx = options.index(answer)
-        if answer is None and isinstance(correct_idx, int) and 0 <= correct_idx < len(options):
+        if correct_idx is None and isinstance(answer, str):
+            ans_clean = answer.strip()
+            lower_opts = [o.lower() for o in options]
+            if ans_clean in options:
+                correct_idx = options.index(ans_clean)
+            elif ans_clean.lower() in lower_opts:
+                correct_idx = lower_opts.index(ans_clean.lower())
+                answer = options[correct_idx]
+            elif len(ans_clean) == 1 and ans_clean.upper() in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                l_idx = ord(ans_clean.upper()) - ord("A")
+                if 0 <= l_idx < len(options):
+                    correct_idx = l_idx
+                    answer = options[l_idx]
+        if (answer is None or not str(answer).strip()) and isinstance(correct_idx, int) and 0 <= correct_idx < len(options):
             answer = options[correct_idx]
 
-    accepted = [str(a).strip() for a in (raw_q.get("accepted_answers") or []) if str(a).strip()]
+    raw_acc = raw_q.get("accepted_answers") or raw_q.get("answers") or raw_q.get("blanks") or []
+    if isinstance(raw_acc, str):
+        raw_acc = [raw_acc]
+    accepted = [str(a).strip() for a in raw_acc if str(a).strip()]
+    if q_type == "Fill in the blanks" and not accepted and answer not in (None, ""):
+        accepted = [str(answer).strip()]
 
-    q_image_id = str(raw_q.get("image_id") or "").strip()
+    q_image_id = _resolve_ref(raw_q.get("image_id") or raw_q.get("image"))
     raw_hotspot = raw_q.get("hotspot")
+    if not isinstance(raw_hotspot, dict):
+        if isinstance(raw_q.get("coordinates"), dict):
+            raw_hotspot = raw_q["coordinates"]
+        elif any(k in raw_q for k in ("x_pct", "y_pct", "x", "y")):
+            raw_hotspot = {
+                "image_id": q_image_id,
+                "x_pct": raw_q.get("x_pct", raw_q.get("x", 50.0)),
+                "y_pct": raw_q.get("y_pct", raw_q.get("y", 50.0)),
+                "radius_pct": raw_q.get("radius_pct", raw_q.get("radius", 6.5)),
+            }
+
     hotspot = None
     if isinstance(raw_hotspot, dict):
-        hs_img_id = str(raw_hotspot.get("image_id") or q_image_id).strip()
+        hs_img_id = _resolve_ref(raw_hotspot.get("image_id") or raw_hotspot.get("image") or q_image_id)
         if valid_file_ids is not None and hs_img_id and hs_img_id not in valid_file_ids:
             warnings.append(f"Unknown hotspot attachment ID `{hs_img_id}` on Q{idx + 1}.")
             hs_img_id = ""
@@ -181,41 +235,67 @@ def _normalize_question(
         hotspot = HotspotSpec(
             image_id=hs_img_id,
             image=str(raw_hotspot.get("image") or ""),
-            x_pct=float(raw_hotspot.get("x_pct", 50.0)),
-            y_pct=float(raw_hotspot.get("y_pct", 50.0)),
-            radius_pct=float(raw_hotspot.get("radius_pct", 6.5)),
+            x_pct=max(0.0, min(100.0, float(raw_hotspot.get("x_pct", raw_hotspot.get("x", 50.0))))),
+            y_pct=max(0.0, min(100.0, float(raw_hotspot.get("y_pct", raw_hotspot.get("y", 50.0))))),
+            radius_pct=max(2.0, min(35.0, float(raw_hotspot.get("radius_pct", raw_hotspot.get("radius", 6.5))))),
         )
 
     if valid_file_ids is not None and q_image_id and q_image_id not in valid_file_ids:
         warnings.append(f"Unknown question image ID `{q_image_id}` on Q{idx + 1}.")
         q_image_id = ""
 
-    left_items = [str(s).strip() for s in (raw_q.get("left_items") or []) if str(s).strip()]
+    left_items = [str(s).strip() for s in (raw_q.get("left_items") or []) if s is not None and str(s).strip()]
     correct_order = [
-        str(s).strip() for s in (raw_q.get("correct_order") or raw_q.get("right_items") or []) if str(s).strip()
+        str(s).strip()
+        for s in (raw_q.get("correct_order") or raw_q.get("right_items") or [])
+        if s is not None and str(s).strip()
     ]
     pairs: list[JumblePair] = []
     for p in raw_q.get("pairs") or []:
-        if isinstance(p, dict) and str(p.get("left") or "").strip() and str(p.get("right") or "").strip():
+        if (
+            isinstance(p, dict)
+            and p.get("left") is not None
+            and str(p.get("left")).strip()
+            and p.get("right") is not None
+            and str(p.get("right")).strip()
+        ):
             pairs.append(JumblePair(left=str(p["left"]).strip(), right=str(p["right"]).strip()))
     if pairs and not left_items:
         left_items = [p.left for p in pairs]
     if pairs and not correct_order:
         correct_order = [p.right for p in pairs]
 
+    raw_rapid = raw_q.get("items") or raw_q.get("statements") or raw_q.get("rapid_items") or raw_q.get("questions") or []
     items: list[RapidItem] = []
-    for it in raw_q.get("items") or []:
-        if isinstance(it, dict) and str(it.get("statement") or "").strip():
-            raw_ans = it.get("answer", "")
-            item_acc = [str(a).strip() for a in (it.get("accepted_answers") or []) if str(a).strip()]
-            items.append(
-                RapidItem(
-                    statement=str(it["statement"]).strip(),
-                    answer=raw_ans if isinstance(raw_ans, bool) else str(raw_ans or "").strip(),
-                    accepted_answers=item_acc,
-                )
+    for it in raw_rapid:
+        if not isinstance(it, dict):
+            continue
+        stmt = str(it.get("statement") or it.get("question") or it.get("prompt") or it.get("text") or "").strip()
+        if not stmt:
+            continue
+        raw_ans = it.get("answer")
+        if raw_ans is None:
+            raw_ans = it.get("correct_answer") if it.get("correct_answer") is not None else it.get("expected", "")
+        item_acc = [str(a).strip() for a in (it.get("accepted_answers") or []) if str(a).strip()]
+        if not item_acc and not isinstance(raw_ans, bool) and not str(raw_ans or "").strip() and it.get("accepted_answers"):
+            raw_ans = item_acc[0]
+        items.append(
+            RapidItem(
+                statement=stmt,
+                answer=raw_ans if isinstance(raw_ans, bool) else str(raw_ans or "").strip(),
+                accepted_answers=item_acc,
             )
+        )
 
+    sec_raw = (
+        raw_q.get("seconds_per_item")
+        or raw_q.get("time_limit")
+        or raw_q.get("timer_seconds")
+        or raw_q.get("seconds")
+        or 10
+    )
+    sec_match = re.search(r"\d+", str(sec_raw))
+    sec_val = max(3, int(sec_match.group(0))) if sec_match else 10
     return CaseQuestion(
         question_no=int(raw_q.get("question_no") or (idx + 1)),
         question_type=q_type,
@@ -230,21 +310,36 @@ def _normalize_question(
         correct_order=correct_order,
         pairs=pairs,
         items=items,
-        seconds_per_item=max(3, int(raw_q.get("seconds_per_item") or 10)),
+        seconds_per_item=sec_val,
         explanation=str(raw_q.get("explanation") or "").strip(),
     ).model_dump()
 
 
 def _parse_slides_lenient(raw_slides: str) -> Any | None:
-    """Parse slides JSON string, repairing mixed backslash-quote escaping from LLM output."""
-    try:
-        return json.loads(raw_slides)
-    except json.JSONDecodeError:
-        repaired = re.sub(r'(?<=[\[{,:\s])\\"|\\"(?=[,:\]}\s])', '"', raw_slides)
+    """Parse JSON or near-JSON string, stripping fences, trailing commas, and mixed escapes."""
+    text = raw_slides.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json|JSON)?\s*|\s*```$", "", text, flags=re.DOTALL).strip()
+    for candidate in (
+        text,
+        re.sub(r",\s*([\]}])", r"\1", re.sub(r'(?<=[\[{,:\s])\\"|\\"(?=[,:\]}\s])', '"', text.replace("“", '"').replace("”", '"'))),
+    ):
         try:
-            return json.loads(repaired)
+            parsed = json.loads(candidate)
+            if isinstance(parsed, dict) and "slides" in parsed and isinstance(parsed["slides"], list):
+                return parsed["slides"]
+            if isinstance(parsed, dict) and "questions" in parsed and "slide_no" in parsed:
+                return [parsed]
+            return parsed
         except json.JSONDecodeError:
-            return None
+            continue
+    try:
+        lit = ast.literal_eval(text)
+        if isinstance(lit, (list, dict)):
+            return lit["slides"] if isinstance(lit, dict) and isinstance(lit.get("slides"), list) else lit
+    except (ValueError, SyntaxError, MemoryError):
+        pass
+    return None
 
 
 def _unwrap_question_items(raw_qs: Any) -> list[Any]:
@@ -307,7 +402,7 @@ def find_incomplete_questions(slides: list[dict[str, Any]]) -> list[str]:
                 issues.append(f"{prefix} is missing `options` (need at least 2 choices)")
             elif q_type == "Fill in the blanks" and len(q.get("accepted_answers") or []) < 1:
                 issues.append(f"{prefix} is missing `accepted_answers`")
-            elif q_type == "Mark the spot" and not isinstance(q.get("hotspot"), dict):
+            elif q_type == "Abnormality" and not isinstance(q.get("hotspot"), dict):
                 issues.append(f"{prefix} is missing `hotspot` (`image_id`, `x_pct`, `y_pct`)")
             elif q_type == "Jumbling":
                 left = q.get("left_items") or []
@@ -325,9 +420,19 @@ def find_incomplete_questions(slides: list[dict[str, Any]]) -> list[str]:
 def normalize_case_payload(
     raw: dict[str, Any],
     valid_file_ids: set[str] | None = None,
+    name_to_id: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Validate and normalize a case payload across categories, single thumbnail, and 5 question types."""
     warnings: list[str] = []
+
+    def _map_id(ref: Any) -> str:
+        text = str(ref or "").strip()
+        if not text:
+            return ""
+        if name_to_id and text not in (valid_file_ids or set()):
+            return name_to_id.get(text.lower()) or name_to_id.get(text.rsplit("/", 1)[-1].lower()) or text
+        return text
+
     raw_slides = raw.get("slides") if "slides" in raw else raw.get("slides_json")
     if isinstance(raw_slides, str):
         parsed = _parse_slides_lenient(raw_slides)
@@ -353,12 +458,12 @@ def normalize_case_payload(
         img_ids: list[str] = []
         for fid in item.get("image_ids") or item.get("images") or []:
             if fid:
-                img_ids.append(str(fid))
+                img_ids.append(_map_id(fid))
         media = item.get("media")
         if isinstance(media, dict):
             for mf in media.get("files") or []:
-                if isinstance(mf, dict) and (mf.get("file_id") or mf.get("id")):
-                    img_ids.append(str(mf.get("file_id") or mf.get("id")))
+                if isinstance(mf, dict) and (mf.get("file_id") or mf.get("id") or mf.get("file")):
+                    img_ids.append(_map_id(mf.get("file_id") or mf.get("id") or mf.get("file")))
         img_ids = list(dict.fromkeys(img_ids))
 
         if valid_file_ids is not None:
@@ -370,11 +475,20 @@ def normalize_case_payload(
         raw_qs = _unwrap_question_items(item.get("questions") or [])
         questions: list[dict[str, Any]] = []
         for raw_q in raw_qs:
-            norm_q = _normalize_question(raw_q, len(questions), valid_file_ids, warnings)
+            norm_q = _normalize_question(raw_q, len(questions), valid_file_ids, warnings, name_to_id=name_to_id)
             if norm_q:
+                if (
+                    norm_q.get("question_type") == "Abnormality"
+                    and isinstance(norm_q.get("hotspot"), dict)
+                    and not norm_q["hotspot"].get("image_id")
+                    and img_ids
+                ):
+                    fallback_img = norm_q.get("image_id") or img_ids[0]
+                    norm_q["image_id"] = fallback_img
+                    norm_q["hotspot"]["image_id"] = fallback_img
                 questions.append(norm_q)
-        if not questions and item.get("question"):
-            norm_q = _normalize_question(item, 0, valid_file_ids, warnings)
+        if not questions and (item.get("question") or item.get("question_text") or item.get("prompt")):
+            norm_q = _normalize_question(item, 0, valid_file_ids, warnings, name_to_id=name_to_id)
             if norm_q:
                 questions.append(norm_q)
 
@@ -388,13 +502,13 @@ def normalize_case_payload(
             ).model_dump()
         )
 
-    raw_thumb = raw.get("thumbnail_id")
+    raw_thumb = raw.get("thumbnail_id") or raw.get("thumbnail")
     if isinstance(raw_thumb, list):
         if len(raw_thumb) > 1:
             warnings.append("Only one thumbnail image is allowed; kept the first image.")
-        thumb_id = str(raw_thumb[0]).strip() if raw_thumb else ""
+        thumb_id = _map_id(raw_thumb[0]) if raw_thumb else ""
     else:
-        thumb_id = str(raw_thumb or "").strip()
+        thumb_id = _map_id(raw_thumb)
     if valid_file_ids is not None and thumb_id and thumb_id not in valid_file_ids:
         warnings.append(f"Unknown thumbnail attachment ID `{thumb_id}`.")
         thumb_id = ""

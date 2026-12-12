@@ -13,6 +13,7 @@ import streamlit as st
 from actions.case_api import normalize_case_payload
 from actions.local_targets import TargetManager
 from core.storage import Storage
+from ui.jumble_board import jumble_match_board
 from ui.spot_picker import spot_image_picker
 
 OPTION_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -128,16 +129,16 @@ def _render_rapid_timer(
 
 
 def _check_rapid_answer(user_text: str, item: dict[str, Any]) -> tuple[bool, str]:
-    cleaned = user_text.strip().lower()
+    cleaned = " ".join(user_text.strip().lower().split())
     accepted = [str(a).strip() for a in (item.get("accepted_answers") or []) if str(a).strip()]
     if accepted:
-        return cleaned in {a.lower() for a in accepted}, ", ".join(accepted)
+        return cleaned in {" ".join(a.lower().split()) for a in accepted}, ", ".join(accepted)
     ans = item.get("answer", "")
     if isinstance(ans, bool):
         expected = "true" if ans else "false"
         aliases = {"true", "t", "yes"} if ans else {"false", "f", "no"}
         return cleaned in aliases, expected.title()
-    ans_str = str(ans or "").strip()
+    ans_str = " ".join(str(ans or "").strip().split())
     if ans_str:
         return cleaned == ans_str.lower(), ans_str
     return bool(cleaned), ""
@@ -152,7 +153,7 @@ def _render_question_body(
     active_q: dict[str, Any],
     ans_state: dict[str, Any],
 ) -> None:
-    """Render interactive controls for MCQ, Fill in the blanks, Mark the spot, Jumbling, or Rapid."""
+    """Render interactive controls for MCQ, Fill in the blanks, Abnormality, Jumbling, or Rapid."""
     q_type = active_q.get("question_type", "MCQ")
     prefix = f"{thread_id}_{slide_idx}_{q_idx}"
 
@@ -286,8 +287,8 @@ def _render_question_body(
             ans_state["submitted"] = True
             st.rerun()
         if ans_state.get("submitted"):
-            accepted = [str(a).strip().lower() for a in (active_q.get("accepted_answers") or [])]
-            if accepted and blank_val.strip().lower() in accepted:
+            accepted = [" ".join(str(a).strip().lower().split()) for a in (active_q.get("accepted_answers") or []) if str(a).strip()]
+            if accepted and " ".join(blank_val.strip().lower().split()) in accepted:
                 st.success("Correct answer recorded.", icon=":material/check_circle:")
             elif accepted:
                 st.info(f"Recorded. Accepted: **{', '.join(active_q.get('accepted_answers', []))}**")
@@ -297,7 +298,7 @@ def _render_question_body(
                 st.caption(active_q["explanation"])
         return
 
-    if q_type == "Mark the spot":
+    if q_type == "Abnormality":
         comp_key = f"pv_spot_ccv2_{prefix}"
         comp_state = st.session_state.get(comp_key)
         pt = (
@@ -313,6 +314,7 @@ def _render_question_body(
             if spot_q_img_id
             else _resolve_slide_images(storage, slide_image_ids)
         )
+        st.markdown("**Find the abnormality in the image ?**")
         if spot_candidates:
             tgt_spec = (
                 active_q.get("hotspot")
@@ -334,14 +336,14 @@ def _render_question_body(
         if pt and "x_pct" in pt and "y_pct" in pt:
             ans_state["selected"] = pt
         else:
-            st.caption("Click directly on the abnormality image above to mark the spot, then click **Submit**.")
+            st.caption("Click directly on the abnormality image above to place the box, then click **Submit**.")
 
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
             if st.button("Submit", type="primary", disabled=pt is None or not spot_candidates, key=f"pv_submit_{prefix}"):
                 ans_state["submitted"] = True
                 st.rerun()
             if pt is not None:
-                if st.button("Clear mark", icon=":material/backspace:", key=f"pv_spot_clear_{prefix}"):
+                if st.button("Clear box", icon=":material/backspace:", key=f"pv_spot_clear_{prefix}"):
                     st.session_state.pop(comp_key, None)
                     ans_state["selected"] = None
                     ans_state["submitted"] = False
@@ -352,11 +354,11 @@ def _render_question_body(
             ux, uy = float(sel["x_pct"]), float(sel["y_pct"])
             spot = active_q.get("hotspot") or {}
             tx, ty, rad = float(spot.get("x_pct", 50.0)), float(spot.get("y_pct", 50.0)), float(spot.get("radius_pct", 6.5))
-            dist = ((ux - tx) ** 2 + (uy - ty) ** 2) ** 0.5
-            if dist <= rad:
-                st.success("Spot matched!", icon=":material/check_circle:")
+            half_box = max(rad, 7.0)
+            if abs(ux - tx) <= half_box and abs(uy - ty) <= half_box:
+                st.success("Abnormality matched!", icon=":material/check_circle:")
             else:
-                st.info("Not matched. Adjust your marker on the image and click **Submit** again.")
+                st.error("Incorrect! Adjust the box on the image and click **Submit** again.", icon=":material/cancel:")
             if active_q.get("explanation"):
                 st.caption(active_q["explanation"])
         return
@@ -377,42 +379,11 @@ def _render_question_body(
         if len(left_items) != len(correct_order):
             left_items = [f"Step {i + 1}" for i in range(len(correct_order))]
         j_key = f"pv_jumble_{prefix}"
-        existing_jumble = st.session_state.get(j_key)
-        if not isinstance(existing_jumble, list) or len(existing_jumble) != len(correct_order):
-            initial = list(reversed(correct_order)) if len(correct_order) > 1 else list(correct_order)
-            st.session_state[j_key] = initial
-        current_order: list[str] = list(st.session_state[j_key])
+        initial = list(reversed(correct_order)) if len(correct_order) > 1 else list(correct_order)
+        if len(set(correct_order)) > 1 and initial == correct_order:
+            initial = correct_order[1:] + correct_order[:1]
 
-        hdr_l, hdr_r = st.columns([0.85, 1.35], gap="small")
-        with hdr_l:
-            st.caption("**Fixed (Left)**")
-        with hdr_r:
-            st.caption("**Match Position (Right)**")
-
-        for row_idx, right_text in enumerate(current_order):
-            l_col, r_col = st.columns([0.85, 1.35], gap="small", vertical_alignment="center")
-            with l_col:
-                with st.container(border=True, gap=None):
-                    st.markdown(f"**{left_items[row_idx]}**")
-            with r_col:
-                with st.container(border=True, gap=None):
-                    with st.container(
-                        horizontal=True,
-                        horizontal_alignment="distribute",
-                        vertical_alignment="center",
-                        gap="xsmall",
-                    ):
-                        st.markdown(right_text)
-                        with st.container(horizontal=True, gap="xsmall"):
-                            if st.button("", icon=":material/arrow_upward:", disabled=row_idx == 0, key=f"pv_j_up_{prefix}_{row_idx}"):
-                                current_order[row_idx - 1], current_order[row_idx] = current_order[row_idx], current_order[row_idx - 1]
-                                st.session_state[j_key] = current_order
-                                st.rerun()
-                            if st.button("", icon=":material/arrow_downward:", disabled=row_idx >= len(current_order) - 1, key=f"pv_j_dn_{prefix}_{row_idx}"):
-                                current_order[row_idx + 1], current_order[row_idx] = current_order[row_idx], current_order[row_idx + 1]
-                                st.session_state[j_key] = current_order
-                                st.rerun()
-
+        current_order = jumble_match_board(left_items, initial, key=j_key)
         ans_state["selected"] = current_order
         if st.button("Submit", type="primary", key=f"pv_submit_{prefix}"):
             ans_state["submitted"] = True
@@ -422,7 +393,7 @@ def _render_question_body(
             if current_order == correct_order:
                 st.success(f"All {matched} / {len(correct_order)} positions matched!", icon=":material/check_circle:")
             else:
-                st.info(f"{matched} / {len(correct_order)} positions matched. Adjust positions to match the left column.")
+                st.info(f"{matched} / {len(correct_order)} positions matched. Drag or click cards on the right to match the left column.")
             if active_q.get("explanation"):
                 st.caption(active_q["explanation"])
         return

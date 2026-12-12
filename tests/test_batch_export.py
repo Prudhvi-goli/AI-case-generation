@@ -35,7 +35,7 @@ class TestBatchAndExporters(unittest.TestCase):
     def test_registry_exposes_all_gemini_tools(self) -> None:
         decls = self.registry.get_tool_declarations()
         names = {d["name"] for d in decls}
-        self.assertEqual(len(decls), 10)
+        self.assertEqual(len(decls), 11)
         self.assertTrue(
             {
                 "run_excel_batch",
@@ -43,6 +43,7 @@ class TestBatchAndExporters(unittest.TestCase):
                 "create_custom_target",
                 "fill_uploaded_template",
                 "update_case_slide",
+                "stage_case_builder",
             }.issubset(names)
         )
         self.assertEqual(len(_build_tools(decls)), 1)
