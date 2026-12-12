@@ -175,6 +175,50 @@ div:has(> .st-key-dev_bar_trigger) {
     font-size: 0.875rem !important;
     line-height: 1.35 !important;
 }
+@keyframes pvSlideFadeIn {
+    from {
+        opacity: 0.45;
+        transform: translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+@keyframes pvActiveTabPulse {
+    from {
+        opacity: 0.65;
+        transform: translateY(-1px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+[class*="st-key-preview_slide_body_"] {
+    animation: pvSlideFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.st-key-preview_slide_tabs button {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    color: #8A909E !important;
+    font-weight: 500 !important;
+    padding: 0.2rem 0.55rem !important;
+    min-height: 0 !important;
+    border-radius: 0.4rem !important;
+    transition: color 0.18s ease, background-color 0.18s ease, transform 0.16s ease !important;
+}
+.st-key-preview_slide_tabs button:hover {
+    color: #5B4BDB !important;
+    background: rgba(91, 75, 219, 0.06) !important;
+}
+.st-key-preview_slide_tabs .st-key-pv_slide_tab_active button {
+    color: var(--primary-color, #5B4BDB) !important;
+    background: transparent !important;
+    font-weight: 600 !important;
+    animation: pvActiveTabPulse 0.22s ease-out;
+}
 </style>
 """
 

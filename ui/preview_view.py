@@ -512,11 +512,21 @@ def render_case_preview_page(
             with st.container(
                 horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
             ):
-                with st.container(horizontal=True, gap="xsmall", wrap=False):
-                    for idx, s in enumerate(slides):
-                        if st.button(
-                            s["slide_title"],
-                            type="primary" if idx == slide_idx else "tertiary",
+                with st.container(horizontal=True, gap="small", wrap=False, key="preview_slide_tabs"):
+                    for idx, _slide in enumerate(slides):
+                        tab_label = f"Slide - {idx + 1}"
+                        if idx == slide_idx:
+                            with st.container(width="content", key="pv_slide_tab_active"):
+                                if st.button(
+                                    tab_label,
+                                    type="tertiary",
+                                    key=f"pv_slide_tab_{thread_id}_{idx}",
+                                ):
+                                    st.session_state[slide_key] = idx
+                                    st.rerun()
+                        elif st.button(
+                            tab_label,
+                            type="tertiary",
                             key=f"pv_slide_tab_{thread_id}_{idx}",
                         ):
                             st.session_state[slide_key] = idx
@@ -541,76 +551,77 @@ def render_case_preview_page(
                         st.session_state[slide_key] = slide_idx + 1
                         st.rerun()
 
-            left_col, right_col = st.columns([1.2, 1.0], gap="large", vertical_alignment="top")
+            with st.container(key=f"preview_slide_body_{slide_idx}"):
+                left_col, right_col = st.columns([1.2, 1.0], gap="large", vertical_alignment="top")
 
-            with left_col:
-                if slide_questions:
-                    q_total = len(slide_questions)
-                    st.markdown(f"**Question {q_idx + 1} Of {q_total}**")
-                    if q_total > 1:
-                        completed_q = sum(
-                            1
-                            for i in range(q_total)
-                            if answers.get(f"{slide_idx}:{i}", {}).get("submitted")
+                with left_col:
+                    if slide_questions:
+                        q_total = len(slide_questions)
+                        st.markdown(f"**Question {q_idx + 1} Of {q_total}**")
+                        if q_total > 1:
+                            completed_q = sum(
+                                1
+                                for i in range(q_total)
+                                if answers.get(f"{slide_idx}:{i}", {}).get("submitted")
+                            )
+                            st.progress(completed_q / q_total)
+
+                        active_q = slide_questions[q_idx]
+                        st.markdown(f"**{active_q['question']}**")
+                        ans_state = answers.setdefault(f"{slide_idx}:{q_idx}", {"selected": None, "submitted": False})
+                        if active_q.get("question_type") != "Rapid":
+                            st.session_state.pop(f"pv_rapid_active_slot_{thread_id}", None)
+                        _render_question_body(
+                            storage,
+                            active_slide.get("image_ids", []),
+                            thread_id,
+                            slide_idx,
+                            q_idx,
+                            active_q,
+                            ans_state,
                         )
-                        st.progress(completed_q / q_total)
+                    else:
+                        st.info(
+                            "No questions structured for this slide yet. Use **Back** to ask AI to add questions.",
+                            icon=":material/quiz:",
+                        )
 
-                    active_q = slide_questions[q_idx]
-                    st.markdown(f"**{active_q['question']}**")
-                    ans_state = answers.setdefault(f"{slide_idx}:{q_idx}", {"selected": None, "submitted": False})
-                    if active_q.get("question_type") != "Rapid":
-                        st.session_state.pop(f"pv_rapid_active_slot_{thread_id}", None)
-                    _render_question_body(
-                        storage,
-                        active_slide.get("image_ids", []),
-                        thread_id,
-                        slide_idx,
-                        q_idx,
-                        active_q,
-                        ans_state,
-                    )
-                else:
-                    st.info(
-                        "No questions structured for this slide yet. Use **Back** to ask AI to add questions.",
-                        icon=":material/quiz:",
-                    )
-
-            with right_col:
-                slide_images = _resolve_slide_images(storage, active_slide.get("image_ids", []))
-                if slide_images:
-                    img_key = f"pv_img_idx_{thread_id}_{slide_idx}"
-                    img_idx = max(0, min(int(st.session_state.get(img_key, 0)), len(slide_images) - 1))
-                    st.session_state[img_key] = img_idx
-                    active_img = slide_images[img_idx]
-                    st.image(
-                        active_img["path"],
-                        width="stretch",
-                        alt=f"{case_name} {active_slide['slide_title']} image {img_idx + 1}",
-                    )
-                    if len(slide_images) > 1:
-                        with st.container(
-                            horizontal=True, horizontal_alignment="center", vertical_alignment="center", gap="small"
-                        ):
-                            if st.button(
-                                "",
-                                icon=":material/chevron_left:",
-                                disabled=img_idx <= 0,
-                                key=f"pv_img_prev_{thread_id}_{slide_idx}",
+                with right_col:
+                    slide_images = _resolve_slide_images(storage, active_slide.get("image_ids", []))
+                    if slide_images:
+                        img_key = f"pv_img_idx_{thread_id}_{slide_idx}"
+                        img_idx = max(0, min(int(st.session_state.get(img_key, 0)), len(slide_images) - 1))
+                        st.session_state[img_key] = img_idx
+                        active_img = slide_images[img_idx]
+                        st.image(
+                            active_img["path"],
+                            width="stretch",
+                            alt=f"{case_name} Slide - {slide_idx + 1} image {img_idx + 1}",
+                        )
+                        if len(slide_images) > 1:
+                            with st.container(
+                                horizontal=True, horizontal_alignment="center", vertical_alignment="center", gap="small"
                             ):
-                                st.session_state[img_key] = img_idx - 1
-                                st.rerun()
-                            st.caption(f"{img_idx + 1} / {len(slide_images)}")
-                            if st.button(
-                                "",
-                                icon=":material/chevron_right:",
-                                disabled=img_idx >= len(slide_images) - 1,
-                                key=f"pv_img_next_{thread_id}_{slide_idx}",
-                            ):
-                                st.session_state[img_key] = img_idx + 1
-                                st.rerun()
-                else:
-                    with st.container(border=True, height=280, vertical_alignment="center"):
-                        st.markdown(":gray[No image attached to this slide]", text_alignment="center")
+                                if st.button(
+                                    "",
+                                    icon=":material/chevron_left:",
+                                    disabled=img_idx <= 0,
+                                    key=f"pv_img_prev_{thread_id}_{slide_idx}",
+                                ):
+                                    st.session_state[img_key] = img_idx - 1
+                                    st.rerun()
+                                st.caption(f"{img_idx + 1} / {len(slide_images)}")
+                                if st.button(
+                                    "",
+                                    icon=":material/chevron_right:",
+                                    disabled=img_idx >= len(slide_images) - 1,
+                                    key=f"pv_img_next_{thread_id}_{slide_idx}",
+                                ):
+                                    st.session_state[img_key] = img_idx + 1
+                                    st.rerun()
+                    else:
+                        with st.container(border=True, height=280, vertical_alignment="center"):
+                            st.markdown(":gray[No image attached to this slide]", text_alignment="center")
 
             if slide_questions:
                 with st.container(

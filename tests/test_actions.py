@@ -279,6 +279,7 @@ class TestActionsAndRegistry(unittest.TestCase):
         norm_nested, warns_nested = normalize_case_payload({"case_name": "Nested", "slides": nested_str_slides})
         self.assertEqual(warns_nested, [])
         self.assertEqual(len(norm_nested["slides"][0]["questions"]), 2)
+        self.assertEqual(norm_nested["slides"][0]["slide_title"], "Slide - 1")
         self.assertEqual(norm_nested["slides"][0]["questions"][0]["question"], "Q1?")
         self.assertEqual(norm_nested["slides"][0]["questions"][1]["question_type"], "Rapid")
 

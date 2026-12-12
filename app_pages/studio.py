@@ -102,7 +102,7 @@ else:
         with st.container(border=True, width=560, gap="medium"):
             st.subheader("Create a new case", anchor=False, text_alignment="center")
             st.markdown(
-                ":gray[Start a new case manually or open the AI assistant drawer to chat and attach files.]",
+                ":gray[Open the AI assistant drawer to chat, attach files, and build your case.]",
                 text_alignment="center",
             )
             with st.container(horizontal=True, horizontal_alignment="center", gap="medium"):
@@ -113,13 +113,6 @@ else:
                     key="create_case_ai_btn",
                 ):
                     st.session_state["ai_drawer_open"] = True
-                st.button(
-                    "Create case",
-                    icon=":material/add_box:",
-                    disabled=True,
-                    help="Manual case creation is not enabled yet.",
-                    key="create_case_btn",
-                )
 
     if st.session_state.get("ai_drawer_open", False) and not st.session_state.pop("_opening_dev_drawer", False):
         if not st.session_state.get("_drawer_was_open"):

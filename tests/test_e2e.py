@@ -113,8 +113,7 @@ class TestStreamlitAppE2E(unittest.TestCase):
 
             main_labels = [b.label for b in at.main.button]
             self.assertIn("Create case with AI", main_labels)
-            self.assertIn("Create case", main_labels)
-            self.assertTrue(at.button(key="create_case_btn").disabled)
+            self.assertNotIn("Create case", main_labels)
             self.assertFalse(at.button(key="create_case_ai_btn").disabled)
 
             at.sidebar.button(key="load_samples_btn").click().run()

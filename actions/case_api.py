@@ -472,7 +472,7 @@ def normalize_case_payload(
         if not isinstance(item, dict):
             continue
         slide_no = int(item.get("slide_no") or (s_idx + 1))
-        slide_title = str(item.get("slide_title") or item.get("title") or f"Slide - {slide_no}")
+        slide_title = f"Slide - {slide_no}"
 
         img_ids: list[str] = []
         for fid in item.get("image_ids") or item.get("images") or []:
@@ -582,7 +582,7 @@ def to_case_json(normalized: dict[str, Any], storage: Storage | None = None) -> 
         out_slides.append(
             {
                 "slide_no": slide.get("slide_no") or (idx + 1),
-                "slide_title": slide.get("slide_title") or f"Slide - {idx + 1}",
+                "slide_title": f"Slide - {idx + 1}",
                 "description": slide.get("description") or "",
                 "question_count": len(qs),
                 "questions": qs,

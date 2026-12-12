@@ -90,7 +90,7 @@ _CASE_SLIDE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "slide_no": {"type": "integer"},
-        "slide_title": {"type": "string"},
+        "slide_title": {"type": "string", "description": "Auto-numbered 'Slide - 1', 'Slide - 2', etc. Do not invent custom names."},
         "description": {"type": "string", "description": "Slide clinical or imaging findings."},
         "image_ids": {
             "type": "array",
@@ -692,9 +692,8 @@ class ActionRegistry:
                 for idx, s in enumerate(slides):
                     s["slide_no"] = idx + 1
         else:
-            current = dict(slides[target_idx]) if target_idx is not None else {"slide_no": slide_no, "slide_title": f"Slide {slide_no}", "description": "", "image_ids": [], "questions": []}
-            if args.get("slide_title") is not None:
-                current["slide_title"] = str(args["slide_title"])
+            current = dict(slides[target_idx]) if target_idx is not None else {"slide_no": slide_no, "slide_title": f"Slide - {slide_no}", "description": "", "image_ids": [], "questions": []}
+            current["slide_title"] = f"Slide - {slide_no}"
             if args.get("description") is not None:
                 current["description"] = str(args["description"])
             if isinstance(args.get("image_ids"), list):

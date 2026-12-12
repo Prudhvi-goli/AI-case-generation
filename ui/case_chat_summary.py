@@ -186,7 +186,7 @@ def render_case_chat_summary(
             st.markdown(f"**Case Description:** {norm['case_description']}")
 
         for s_idx, slide in enumerate(slides):
-            s_title = slide.get("slide_title") or f"Slide {s_idx + 1}"
+            s_title = f"Slide - {s_idx + 1}"
             qs = slide.get("questions") or []
             s_imgs = _resolve_images(storage, slide.get("image_ids") or [])
             exp_label = f"{s_title} — {len(qs)} question{'s' if len(qs) != 1 else ''}"
