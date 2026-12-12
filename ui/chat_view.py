@@ -43,12 +43,15 @@ def _cached_models(api_key: str) -> list[str]:
 
 
 def _render_tool_trace(trace: list[dict[str, Any]]) -> None:
-    if not trace:
+    if not st.session_state.get("show_dev_traces", False):
         return
-    count = len(trace)
+    visible_steps = [s for s in (trace or []) if s.get("tool") != "case_review_snapshot"]
+    if not visible_steps:
+        return
+    count = len(visible_steps)
     label = f"Agent steps ({count} tool call{'s' if count != 1 else ''})"
     with st.status(label, type="compact", state="complete"):
-        for step in trace:
+        for step in visible_steps:
             with st.status(str(step.get("tool", "tool")), type="step", state="complete"):
                 detail = json.dumps(
                     {"args": step.get("args"), "result": step.get("result")},
@@ -88,6 +91,8 @@ def process_chat_turn(
     newly_uploaded: list[Any],
 ) -> None:
     """Ingest newly uploaded files, run Gemini turn, and persist messages cleanly."""
+    pre_turn_draft = storage.get_staged_draft(thread_id)
+    before_sig = draft_summary_signature(pre_turn_draft)
     new_records: list[dict[str, Any]] = []
     extracted_children: list[dict[str, Any]] = []
     zip_staged_case = False
@@ -149,7 +154,7 @@ def process_chat_turn(
 
     try:
         started = time.monotonic()
-        with st.status(f":shimmer[Running with {model_name}...]", type="compact", expanded=False) as status:
+        with st.status(":shimmer[Preparing clinical response...]", type="compact", expanded=False) as status:
             turn = run_agent_turn(
                 api_key=api_key,
                 model_name=model_name,
@@ -164,7 +169,7 @@ def process_chat_turn(
                 available_models=available_models,
             )
             elapsed = max(1, round(time.monotonic() - started))
-            status.update(label=f"Completed in {elapsed}s", state="complete")
+            status.update(label=f"Ready ({elapsed}s)", state="complete")
 
         trace = list(turn.tool_trace)
         if turn.fallback_events:
@@ -177,6 +182,17 @@ def process_chat_turn(
                 },
             )
             st.toast(f"Fallback used: {turn.model_used}", icon=":material/swap_horiz:")
+
+        post_turn_draft = storage.get_staged_draft(thread_id)
+        after_sig = draft_summary_signature(post_turn_draft)
+        if after_sig and (after_sig != before_sig or zip_staged_case):
+            trace.append(
+                {
+                    "tool": "case_review_snapshot",
+                    "sig": after_sig,
+                    "fields": dict(post_turn_draft.get("fields") or {}),
+                }
+            )
 
         storage.add_message(
             thread_id,
@@ -212,7 +228,13 @@ def process_chat_turn(
     finally:
         if not assistant_saved:
             latest_draft = storage.get_staged_draft(thread_id)
-            if latest_draft and latest_draft != active_draft:
+            latest_sig = draft_summary_signature(latest_draft)
+            if latest_draft and latest_sig != before_sig:
+                snap_trace = (
+                    [{"tool": "case_review_snapshot", "sig": latest_sig, "fields": dict(latest_draft.get("fields") or {})}]
+                    if latest_sig
+                    else []
+                )
                 storage.add_message(
                     thread_id,
                     role="assistant",
@@ -220,6 +242,7 @@ def process_chat_turn(
                         f"Staged **{latest_draft.get('target_name', 'case')}** preview "
                         "before the turn was interrupted. Click **Preview** to review."
                     ),
+                    tool_trace=snap_trace,
                 )
 
 
@@ -246,11 +269,23 @@ def render_chat_history(storage: Storage, thread_id: str) -> None:
     else:
         visible = messages
 
-    for msg in visible:
+    for m_idx, msg in enumerate(visible):
         with st.chat_message(msg["role"]):
             render_file_pills(msg.get("attachments", []))
             st.markdown(msg["content"])
             _render_tool_trace(msg.get("tool_trace", []))
+            if msg["role"] == "assistant":
+                snap = next(
+                    (t for t in (msg.get("tool_trace") or []) if t.get("tool") == "case_review_snapshot"),
+                    None,
+                )
+                if snap and isinstance(snap.get("fields"), dict):
+                    render_case_chat_summary(
+                        storage,
+                        thread_id,
+                        {"target_id": "case_builder", "fields": snap["fields"]},
+                        key_suffix=f"m{msg.get('id', m_idx)}",
+                    )
 
     if visible and visible[-1]["role"] == "user":
         with st.chat_message("assistant"):
@@ -270,7 +305,7 @@ def render_chat_history(storage: Storage, thread_id: str) -> None:
             key=f"dl_chat_export_{latest_export['filename']}",
         )
 
-    if has_case_draft:
+    if has_case_draft and not messages:
         render_case_chat_summary(storage, thread_id, staged)
 
     last_id = messages[-1].get("id", len(messages)) if messages else 0
@@ -315,6 +350,7 @@ def ensure_case_preview_ready(
     registry = ActionRegistry(storage, thread_id, target_manager, locked_target_id="case_builder")
     context_files = _select_context_files(files, [])
 
+    before_sig = draft_summary_signature(draft)
     try:
         with st.status(":shimmer[Preparing case preview...]", type="compact", expanded=False) as status:
             turn = run_agent_turn(
@@ -333,6 +369,23 @@ def ensure_case_preview_ready(
             status.update(label="Case preview ready", state="complete")
         if turn.staged_draft and turn.staged_draft.get("target_id") == "case_builder":
             st.session_state[f"case_dirty_{thread_id}"] = False
+        after_draft = storage.get_staged_draft(thread_id)
+        after_sig = draft_summary_signature(after_draft)
+        if after_sig and after_sig != before_sig:
+            trace = list(turn.tool_trace)
+            trace.append(
+                {
+                    "tool": "case_review_snapshot",
+                    "sig": after_sig,
+                    "fields": dict(after_draft.get("fields") or {}),
+                }
+            )
+            storage.add_message(
+                thread_id,
+                role="assistant",
+                content=turn.reply_text or "Prepared case preview.",
+                tool_trace=trace,
+            )
     except Exception as exc:
         st.toast(f"Could not auto-generate case: {exc}", icon=":material/warning:")
 
@@ -354,11 +407,7 @@ def render_drawer_composer(
         if staged and staged.get("target_id") == "case_builder":
             st.badge("Preview ready", icon=":material/check_circle:", color="green")
 
-    placeholder = (
-        f"Message Gemini (locked to {locked_target}) or attach files..."
-        if locked_target
-        else "Message Gemini or attach Images, PDF, DOCX, PPTX, Excel, ZIP..."
-    )
+    placeholder = "Describe the case, ask clinical questions, or attach Images, PDF, DOCX, PPTX, ZIP..."
 
     submitted = st.chat_input(
         placeholder,

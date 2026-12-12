@@ -238,7 +238,9 @@ class TestStressPipeline(unittest.TestCase):
             at.run()
             at.button(key="create_case_ai_btn").click().run()
             self.assertEqual(len(at.exception), 0)
-            self.assertIn("Target point: X = 40.0%, Y = 50.0%", " ".join(c.value for c in at.caption))
+            all_caps = " ".join(c.value for c in at.caption)
+            self.assertIn("target highlighted in green", all_caps)
+            self.assertNotIn("Target point: X =", all_caps)
 
             at.button(key=f"preview_btn_{self.tid}").click().run()
             self.assertEqual(len(at.exception), 0)

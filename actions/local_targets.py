@@ -379,7 +379,7 @@ class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
             target_id=self.TARGET_ID,
             name="Interactive Case Builder",
             description=(
-                "Multi-slide case with case_name, case_category, thumbnail_id, case_description, "
+                "Multi-slide case with case_name, case_category, price (USD $), thumbnail_id, case_description, "
                 "and slides_json supporting MCQ, Fill in the blanks, Abnormality, Jumbling, and Rapid."
             ),
             target_type="case",
@@ -391,6 +391,7 @@ class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
                     field_type="select",
                     options=list(CASE_CATEGORIES),
                 ),
+                FieldSpec(key="price", label="Price (USD $)", field_type="text"),
                 FieldSpec(key="thumbnail_id", label="Thumbnail Attachment ID", field_type="text"),
                 FieldSpec(key="case_description", label="Case Description", field_type="textarea", required=True),
                 FieldSpec(key="slides_json", label="Slides JSON", field_type="textarea", required=True),
@@ -408,6 +409,10 @@ class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
         normalized.pop("case_json", None)
         if "case_category" not in normalized and "category" in normalized:
             normalized["case_category"] = normalized.pop("category")
+        if "price" not in normalized and "price_usd" in normalized:
+            normalized["price"] = normalized.pop("price_usd")
+        if "price" not in normalized and "price_dollars" in normalized:
+            normalized["price"] = normalized.pop("price_dollars")
         if "thumbnail_id" not in normalized and "thumbnail" in normalized:
             normalized["thumbnail_id"] = normalized.pop("thumbnail")
         if "slides" in normalized:
@@ -415,11 +420,12 @@ class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
         if isinstance(normalized.get("slides_json"), (list, dict)):
             normalized["slides_json"] = json.dumps(normalized["slides_json"], ensure_ascii=False)
         cleaned, missing, warnings = super().validate(normalized)
-        if cleaned.get("slides_json") or cleaned.get("case_category") or cleaned.get("case_description"):
+        if cleaned.get("slides_json") or cleaned.get("case_category") or cleaned.get("case_description") or cleaned.get("price"):
             norm_case, case_warnings = normalize_case_payload(
                 {
                     "case_name": cleaned.get("case_name") or "Untitled Case",
                     "case_category": cleaned.get("case_category") or "Bundle",
+                    "price": cleaned.get("price") or "",
                     "thumbnail_id": cleaned.get("thumbnail_id") or "",
                     "case_description": cleaned.get("case_description") or "",
                     "slides_json": cleaned.get("slides_json") or "[]",
@@ -428,6 +434,7 @@ class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
                 name_to_id=name_to_id,
             )
             cleaned["case_category"] = norm_case["category"]
+            cleaned["price"] = norm_case["price"]
             if cleaned.get("case_description"):
                 cleaned["case_description"] = norm_case["case_description"]
             if norm_case["thumbnail_id"]:

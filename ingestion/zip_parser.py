@@ -181,6 +181,7 @@ def ingest_zip_bundle(
         fields = {
             "case_name": norm_case["case_name"],
             "case_category": norm_case["category"],
+            "price": norm_case.get("price", ""),
             "thumbnail_id": norm_case["thumbnail_id"],
             "case_description": norm_case["case_description"],
             "slides_json": json.dumps(norm_case["slides"], ensure_ascii=False),

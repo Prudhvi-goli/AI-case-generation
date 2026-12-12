@@ -742,8 +742,116 @@ class TestStreamlitAppE2E(unittest.TestCase):
             self.assertIn("Angiogram abnormality check.", all_md)
             self.assertIn("Diagnosis?", all_md)
             self.assertIn("Locate the pseudoaneurysm.", all_md)
-            self.assertIn("Target point: X = 33.6%, Y = 38.4%", all_cap)
+            self.assertIn("Abnormality image:", all_cap)
+            self.assertIn("target highlighted in green", all_cap)
+            self.assertNotIn("Target point: X =", all_cap)
+            self.assertNotIn("Action Workbench", all_md + " " + all_cap)
+            self.assertNotIn(img_id, all_cap)
             self.assertIn("Timer: 15s per item", all_cap)
+
+    def test_chat_summary_only_on_change_and_case_price_handling(self) -> None:
+        from agent.gemini_service import AgentTurnResult
+
+        storage = Storage(self.db_path)
+        tid = storage.ensure_default_thread()
+        call_no = 0
+
+        def fake_turn(**kwargs):
+            nonlocal call_no
+            call_no += 1
+            executor = kwargs["tool_executor"]
+            if call_no == 1:
+                staged = executor(
+                    "stage_case_builder",
+                    {
+                        "case_name": "Price & Snapshot Case",
+                        "case_category": "Liver",
+                        "case_description": "Turn 1 created without price.",
+                        "slides": [
+                            {
+                                "slide_no": 1,
+                                "slide_title": "Slide 1",
+                                "description": "CT abdomen",
+                                "image_ids": [],
+                                "questions": [
+                                    {
+                                        "question_no": 1,
+                                        "question_type": "MCQ",
+                                        "question": "Primary organ involved?",
+                                        "options": ["Liver", "Spleen"],
+                                        "answer": "Liver",
+                                        "explanation": "Lesion is in the right hepatic lobe.",
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                )
+                return AgentTurnResult(
+                    reply_text="Created case without price (left empty).",
+                    model_used=kwargs["model_name"],
+                    tool_trace=[{"tool": "stage_case_builder", "args": {}, "result": staged}],
+                    staged_draft=staged.get("draft"),
+                )
+            if call_no == 2:
+                return AgentTurnResult(
+                    reply_text="Q1 answer is Liver based on the right lobe lesion.",
+                    model_used=kwargs["model_name"],
+                    tool_trace=[],
+                    staged_draft=storage.get_staged_draft(tid),
+                )
+            staged = executor(
+                "stage_action_draft",
+                {"target_id": "case_builder", "fields": {"price": "$35"}},
+            )
+            return AgentTurnResult(
+                reply_text="Updated case price to $35.00 USD.",
+                model_used=kwargs["model_name"],
+                tool_trace=[{"tool": "stage_action_draft", "args": {"fields": {"price": "$35"}}, "result": staged}],
+                staged_draft=staged.get("draft"),
+            )
+
+        with (
+            patch.dict(os.environ, {"AI_POC_DB_PATH": str(self.db_path)}, clear=False),
+            patch("core.config.UPLOAD_DIR", self.upload_dir),
+            patch("ui.chat_view._cached_models", return_value=["gemini-3.5-flash"]),
+            patch("ui.chat_view.run_agent_turn", side_effect=fake_turn),
+            patch("core.config.resolve_api_key", return_value="test-key"),
+        ):
+            at = AppTest.from_file(str(APP_ROOT / "app.py"), default_timeout=20)
+            at.session_state["active_thread_id"] = tid
+            at.session_state["session_gemini_key"] = "test-key"
+            at.run()
+            at.button(key="create_case_ai_btn").click().run()
+
+            at.chat_input[0].set_value("Create a liver case").run()
+            self.assertEqual(len(at.exception), 0)
+            draft1 = storage.get_staged_draft(tid)
+            self.assertEqual(draft1["fields"]["price"], "")
+            self.assertIn("price", draft1["missing_fields"])
+            md1 = " ".join(m.value for m in at.markdown)
+            self.assertEqual(md1.count("Price & Snapshot Case"), 1)
+
+            at.chat_input[0].set_value("Why is Q1 Liver?").run()
+            self.assertEqual(len(at.exception), 0)
+            msgs_after_t2 = storage.list_messages(tid)
+            t2_snaps = [t for t in msgs_after_t2[-1]["tool_trace"] if t.get("tool") == "case_review_snapshot"]
+            self.assertEqual(t2_snaps, [])
+            md2 = " ".join(m.value for m in at.markdown)
+            self.assertEqual(md2.count("Price & Snapshot Case"), 1)
+
+            at.chat_input[0].set_value("Set price to 35 dollars").run()
+            self.assertEqual(len(at.exception), 0)
+            draft3 = storage.get_staged_draft(tid)
+            self.assertEqual(draft3["fields"]["price"], "35.00")
+            self.assertNotIn("price", draft3["missing_fields"])
+            md3 = " ".join(m.value for m in at.markdown)
+            self.assertEqual(md3.count("Price & Snapshot Case"), 2)
+
+            at.button(key=f"preview_btn_{tid}").click().run()
+            self.assertEqual(len(at.exception), 0)
+            cap_prev = " ".join(c.value for c in at.caption)
+            self.assertIn("Liver • $35.00 USD", cap_prev)
 
 
 if __name__ == "__main__":

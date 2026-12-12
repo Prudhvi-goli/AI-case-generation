@@ -59,6 +59,7 @@ def build_case_preview_data(storage: Storage, thread_id: str) -> dict[str, Any]:
             "has_case_data": True,
             "case_name": norm["case_name"],
             "case_category": norm["category"],
+            "price": norm.get("price", ""),
             "thumbnail_id": norm.get("thumbnail_id", ""),
             "thumbnail_path": _pick_thumbnail_path(storage, slides, image_files, norm.get("thumbnail_id", "")),
             "case_description": norm["case_description"] or "No description provided.",
@@ -69,6 +70,7 @@ def build_case_preview_data(storage: Storage, thread_id: str) -> dict[str, Any]:
         "has_case_data": False,
         "case_name": "Untitled Case",
         "case_category": "Category",
+        "price": "",
         "thumbnail_id": "",
         "thumbnail_path": None,
         "case_description": "No case generated yet. Click Back to chat with AI or attach files/ZIP to populate this template.",
@@ -447,6 +449,8 @@ def render_case_preview_page(
     has_case_data = bool(case_data.get("has_case_data", False))
     case_name = case_data["case_name"]
     case_category = case_data["case_category"]
+    case_price = case_data.get("price", "")
+    price_label = f"${case_price} USD" if case_price else "Price: Not specified"
     thumb_id = case_data.get("thumbnail_id", "")
     thumb_path = case_data.get("thumbnail_path")
     case_desc = case_data["case_description"]
@@ -492,10 +496,10 @@ def render_case_preview_page(
                             st.image(thumb_path, width=44, alt=f"{case_name} thumbnail")
                     with title_sub:
                         st.markdown(f"**{case_name}**")
-                        st.caption(case_category)
+                        st.caption(f"{case_category} • {price_label}")
                 else:
                     st.markdown(f":primary[:material/clinical_notes:] **{case_name}**")
-                    st.caption(case_category)
+                    st.caption(f"{case_category} • {price_label}")
             with desc_col:
                 st.markdown("**Case Description**")
                 with st.container(key="preview_desc_clamp"):
@@ -672,6 +676,7 @@ def render_case_preview_page(
                     payload = {
                         "case_name": case_name,
                         "case_category": case_category,
+                        "price": case_price,
                         "thumbnail_id": thumb_id,
                         "case_description": case_desc,
                         "slides_json": json.dumps(slides, ensure_ascii=False),
@@ -693,6 +698,7 @@ def render_case_preview_page(
                             "fields": {
                                 "case_name": case_name,
                                 "case_category": case_category,
+                                "price": case_price,
                                 "thumbnail_id": thumb_id,
                                 "case_description": case_desc,
                                 "slides_json": json.dumps(slides, ensure_ascii=False),

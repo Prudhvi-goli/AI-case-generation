@@ -313,6 +313,13 @@ class ActionRegistry:
                                 "enum": list(CASE_CATEGORIES),
                                 "description": "Exact medical category from the allowed list.",
                             },
+                            "price": {
+                                "type": "string",
+                                "description": (
+                                    "Optional fixed full-case price in US dollars across all slides (e.g. '25.00'). "
+                                    "Leave empty ('') if not specified by the user; never invent a price."
+                                ),
+                            },
                             "thumbnail_id": {
                                 "type": "string",
                                 "description": "Exact 10-char attachment ID of ONE thumbnail image.",
@@ -470,7 +477,7 @@ class ActionRegistry:
         if tool_name == "stage_case_builder":
             fields = {
                 k: args[k]
-                for k in ("case_name", "case_category", "thumbnail_id", "case_description", "slides")
+                for k in ("case_name", "case_category", "price", "thumbnail_id", "case_description", "slides")
                 if k in args and args[k] is not None
             }
             return self._stage_draft(
@@ -626,6 +633,12 @@ class ActionRegistry:
 
         declared_missing = [str(m) for m in (args.get("missing_fields") or [])]
         merged_missing = sorted(set(auto_missing) | set(declared_missing))
+        if target_id == "case_builder" and not cleaned.get("price"):
+            if "price" not in merged_missing:
+                merged_missing = sorted([*merged_missing, "price"])
+            price_note = "Case `price` (USD $) was not specified and left empty — mention this to the user without inventing one."
+            if price_note not in warnings:
+                warnings.append(price_note)
         prev_sources = (
             dict(existing_draft.get("source_map") or {})
             if existing_draft and existing_draft.get("target_id") == target_id

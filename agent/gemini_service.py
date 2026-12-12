@@ -370,8 +370,8 @@ def run_agent_turn(
             if call_sig == last_call_sig:
                 result.stopped_early = True
                 result.reply_text = (
-                    "Stopped automatically after detecting a repeated identical tool call. "
-                    "Review the Action Workbench or clarify your request."
+                    "Paused after repeating the same step. Click **Preview** to inspect the current case, "
+                    "or clarify what you would like to update."
                 )
                 return result
             last_call_sig = call_sig
@@ -396,8 +396,8 @@ def run_agent_turn(
 
         result.stopped_early = True
         result.reply_text = (
-            f"Stopped after reaching the {cfg.max_tool_steps}-step tool limit. "
-            "Review the Action Workbench for staged updates."
+            "Reached the step limit for this turn. Click **Preview** to review what has been prepared so far, "
+            "or ask for a specific change."
         )
         return result
     except TimeoutError as exc:
@@ -408,11 +408,11 @@ def run_agent_turn(
                 "Check the right pane to inspect the updated records."
             )
         elif result.staged_draft:
-            missing = result.staged_draft.get("missing_fields") or []
-            miss_txt = f" Missing required fields: {', '.join(missing)}." if missing else ""
+            missing = [m for m in (result.staged_draft.get("missing_fields") or []) if m != "price"]
+            miss_txt = f" Please confirm: {', '.join(missing)}." if missing else ""
             result.reply_text = (
-                f"Staged **{result.staged_draft.get('target_name', 'draft')}** preview.{miss_txt} "
-                "Click **Preview** below the chat to review."
+                f"Prepared the case preview.{miss_txt} "
+                "Click **Preview** below the chat to review and **Upload**."
             )
         else:
             result.reply_text = f"⏱️ {exc}"

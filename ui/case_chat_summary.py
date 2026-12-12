@@ -139,14 +139,11 @@ def _render_question_detail(
             st.image(
                 annotated,
                 width=240,
-                alt=f"Abnormality spot target for Q{q_idx + 1}",
+                alt=f"Abnormality target highlight for Q{q_idx + 1}",
             )
-            st.caption(
-                f"Abnormality image: `{cands[0]['filename']}` • "
-                f"Target point: X = {x_pct:.1f}%, Y = {y_pct:.1f}% (radius {rad:.1f}%)"
-            )
+            st.caption(f"Abnormality image: `{cands[0]['filename']}` (target highlighted in green)")
         else:
-            st.caption(f"Abnormality image missing • Target point: X = {x_pct:.1f}%, Y = {y_pct:.1f}%")
+            st.caption("Abnormality image not attached yet.")
 
     if q.get("explanation"):
         st.caption(f"Explanation: {q['explanation']}")
@@ -156,6 +153,8 @@ def render_case_chat_summary(
     storage: Storage,
     thread_id: str,
     draft: dict[str, Any] | None,
+    *,
+    key_suffix: str = "",
 ) -> None:
     """Render staged case overview, per-slide descriptions/images, and full question list inside chat."""
     if not draft or draft.get("target_id") != "case_builder":
@@ -166,8 +165,9 @@ def render_case_chat_summary(
     norm, _ = normalize_case_payload(draft.get("fields", {}), valid_file_ids=valid_ids)
     slides = norm.get("slides") or []
     total_q = sum(len(s.get("questions") or []) for s in slides)
+    k_sfx = f"_{key_suffix}" if key_suffix else ""
 
-    with st.container(border=True, key=f"chat_case_summary_{thread_id}", gap="small"):
+    with st.container(border=True, key=f"chat_case_summary_{thread_id}{k_sfx}", gap="small"):
         thumb_cands = _resolve_images(storage, [norm.get("thumbnail_id", "")])
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
             if thumb_cands:
@@ -176,6 +176,10 @@ def render_case_chat_summary(
                 st.markdown(f"**{norm['case_name']}**")
                 with st.container(horizontal=True, gap="xsmall"):
                     st.badge(norm["category"], color="primary")
+                    if norm.get("price"):
+                        st.badge(f"${norm['price']} USD", color="green")
+                    else:
+                        st.badge("Price: Not specified", color="orange")
                     st.caption(f"{len(slides)} slide(s) • {total_q} question(s)")
 
         if norm.get("case_description"):
@@ -194,7 +198,7 @@ def render_case_chat_summary(
                 icon=":material/slideshow:",
                 expanded=True,
                 on_change="rerun",
-                key=f"chat_sum_slide_{thread_id}_{s_idx}",
+                key=f"chat_sum_slide_{thread_id}{k_sfx}_{s_idx}",
             )
             if exp.open:
                 with exp:
@@ -210,7 +214,7 @@ def render_case_chat_summary(
                                         width=108,
                                         alt=f"{s_title} image {img['filename']}",
                                     )
-                                    st.caption(f"`{img['id']}`")
+                                    st.caption(img["filename"])
                     if not qs:
                         st.caption("No questions on this slide yet.")
                     for q_idx, q in enumerate(qs):
@@ -219,6 +223,6 @@ def render_case_chat_summary(
                             st.divider()
 
         st.caption(
-            "Everything looks good? Click **Preview** below to test it live and **Upload**—"
-            "or tell AI what to change."
+            "Everything looks good? Click **Preview** below to review it live and **Upload**—"
+            "or tell me what you would like to change."
         )

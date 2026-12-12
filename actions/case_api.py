@@ -101,9 +101,28 @@ class CasePayload(BaseModel):
     case_key: str = ""
     case_name: str
     category: str = "Bundle"
+    price: str = ""
     thumbnail_id: str = ""
     case_description: str = ""
     slides: list[CaseSlide] = Field(default_factory=list)
+
+
+def _normalize_price(raw_price: Any) -> tuple[str, str | None]:
+    """Normalize a case-level USD dollar price, leaving unspecified values empty."""
+    if raw_price is None or isinstance(raw_price, bool):
+        return "", None
+    text = str(raw_price).strip()
+    if not text or text.lower() in {"none", "null", "n/a", "na", "unspecified", "missing", "not specified", "empty"}:
+        return "", None
+    cleaned = re.sub(r"^\s*(?:usd|\$)\s*", "", text, flags=re.I).strip()
+    cleaned = re.sub(r"\s*(?:usd|dollars?)\s*$", "", cleaned, flags=re.I).replace(",", "").strip()
+    try:
+        amount = float(cleaned)
+    except ValueError:
+        return "", f"Price `{text}` was invalid; left empty (expecting USD amount)."
+    if amount < 0:
+        return "", f"Negative price `{text}` is invalid; left empty."
+    return f"{amount:.2f}", None
 
 
 def normalize_category(raw_category: Any) -> tuple[str, str | None]:
@@ -517,6 +536,15 @@ def normalize_case_payload(
     if cat_warn:
         warnings.append(cat_warn)
 
+    raw_price = (
+        raw["price"]
+        if "price" in raw
+        else (raw["price_usd"] if "price_usd" in raw else raw.get("price_dollars"))
+    )
+    price_val, price_warn = _normalize_price(raw_price)
+    if price_warn:
+        warnings.append(price_warn)
+
     raw_desc = " ".join(
         str(raw.get("case_description") or raw.get("clinical_history") or "").split()
     )
@@ -528,6 +556,7 @@ def normalize_case_payload(
         case_key=str(raw.get("case_key") or f"case-{uuid.uuid4().hex[:8]}"),
         case_name=str(raw.get("case_name") or "Untitled Case").strip(),
         category=category,
+        price=price_val,
         thumbnail_id=thumb_id,
         case_description=raw_desc,
         slides=[CaseSlide(**s) for s in slides],
@@ -566,6 +595,7 @@ def to_case_json(normalized: dict[str, Any], storage: Storage | None = None) -> 
         "case_key": normalized.get("case_key") or f"case-{uuid.uuid4().hex[:8]}",
         "case_name": normalized.get("case_name") or "Untitled Case",
         "category": normalized.get("category") or "Bundle",
+        "price_usd": normalized.get("price") or "",
         "thumbnail_id": thumb_id,
         "thumbnail": _filename_for(thumb_id) if thumb_id else "",
         "clinical_history": normalized.get("case_description") or "",

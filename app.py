@@ -85,6 +85,13 @@ def _open_developer_drawer(target_manager: TargetManager) -> None:
     else:
         st.warning("Add `GEMINI_API_KEY` in `.env` or above.")
 
+    st.caption("Developer View")
+    st.toggle(
+        "Show agent tool traces & file IDs",
+        value=False,
+        key="show_dev_traces",
+    )
+
     st.caption("Targets (MCP-Ready)")
     for target in [t for t in target_manager.list_targets() if t["target_type"] == "form"]:
         tag = "Custom" if target["is_custom"] else "Built-in"
@@ -109,6 +116,7 @@ def _load_saved_case(
             "fields": {
                 "case_name": data.get("case_name", rec.get("title", "Untitled Case")),
                 "case_category": data.get("case_category", "Bundle"),
+                "price": data.get("price", ""),
                 "thumbnail_id": data.get("thumbnail_id", ""),
                 "case_description": data.get("case_description", ""),
                 "slides_json": data.get("slides_json", "[]"),
@@ -212,7 +220,10 @@ def _render_left_threads_sidebar(storage: Storage, target_manager: TargetManager
             exp = st.expander(f["filename"], icon=icon, on_change="rerun", key=f"file_exp_{f['id']}")
             if exp.open:
                 with exp:
-                    st.caption(f"ID: `{f['id']}` • {f['size_bytes']:,} bytes")
+                    if st.session_state.get("show_dev_traces", False):
+                        st.caption(f"ID: `{f['id']}` • {f['size_bytes']:,} bytes")
+                    else:
+                        st.caption(f"{f['category'].upper()} • {f['size_bytes']:,} bytes")
                     if f.get("metadata", {}).get("warning"):
                         st.warning(f["metadata"]["warning"])
                     elif f["category"] == "pptx":

@@ -220,7 +220,8 @@ class TestGeminiResilience(unittest.TestCase):
         )
         self.assertTrue(result.stopped_early)
         self.assertEqual(loop_calls, 2)
-        self.assertIn("repeated identical tool call", result.reply_text)
+        self.assertIn("Paused after repeating the same step", result.reply_text)
+        self.assertNotIn("Action Workbench", result.reply_text)
 
     def test_manual_tool_execution_stages_draft(self) -> None:
         step = 0
