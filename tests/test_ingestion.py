@@ -96,6 +96,167 @@ class TestIngestionAndSamples(unittest.TestCase):
         self.assertIn(self.upload_dir.resolve(), saved_path.parents)
         self.assertTrue(saved_path.name.endswith("_secret.csv"))
 
+    def test_zip_case_bundle_extraction_and_wipe(self) -> None:
+        import json
+        import zipfile
+        from io import BytesIO
+        from PIL import Image
+        from actions.local_targets import TargetManager
+        from ingestion.zip_parser import ingest_zip_bundle
+
+        def _png_bytes(color):
+            b = BytesIO()
+            Image.new("RGB", (40, 40), color=color).save(b, format="PNG")
+            return b.getvalue()
+
+        case_json = {
+            "case_name": "Hepatic Artery Pseudoaneurysm",
+            "category": "Liver",
+            "thumbnail": "thumbnail.png",
+            "clinical_history": "Acute RUQ pain.",
+            "slides": [
+                {
+                    "slide_no": 1,
+                    "description": "Contrast CT",
+                    "questions": [{"question_type": "MCQ", "question": "Diagnosis?", "options": ["A", "B"], "answer": "A"}],
+                    "media": {"type": "image", "files": [{"file": "slide1_img1.png", "kind": "image"}]},
+                },
+                {
+                    "slide_no": 2,
+                    "description": "Coronal CT",
+                    "questions": [
+                        {
+                            "question_type": "Mark the spot",
+                            "question": "Tap lesion",
+                            "hotspot": {"image": "slide2_img1.png", "x_pct": 33.6, "y_pct": 38.4, "radius_pct": 6.5},
+                        }
+                    ],
+                    "media": {"type": "image", "files": [{"file": "slide2_img1.png", "kind": "image"}]},
+                },
+            ],
+        }
+
+        zbuf = BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            zf.writestr("case/case.json", json.dumps(case_json))
+            zf.writestr("case/thumbnail.png", _png_bytes((10, 20, 30)))
+            zf.writestr("case/slide1_img1.png", _png_bytes((40, 50, 60)))
+            zf.writestr("case/slide2_img1.png", _png_bytes((70, 80, 90)))
+            zf.writestr("case/_builder/project.json", "{}")
+            zf.writestr("../evil.txt", "blocked")
+
+        tm = TargetManager(self.storage)
+        res = ingest_zip_bundle(
+            self.storage,
+            self.thread_id,
+            "sample_case.zip",
+            zbuf.getvalue(),
+            target_manager=tm,
+            upload_dir=self.upload_dir,
+        )
+        self.assertTrue(res["ok"])
+        names = {r["filename"] for r in res["records"]}
+        self.assertEqual(names, {"case.json", "thumbnail.png", "slide1_img1.png", "slide2_img1.png"})
+        self.assertNotIn("project.json", names)
+        self.assertNotIn("evil.txt", names)
+
+        draft = self.storage.get_staged_draft(self.thread_id)
+        self.assertIsNotNone(draft)
+        self.assertEqual(draft["target_id"], "case_builder")
+        self.assertEqual(draft["fields"]["thumbnail_id"], res["name_to_id"]["thumbnail.png"])
+        slides = json.loads(draft["fields"]["slides_json"])
+        self.assertEqual(slides[0]["image_ids"], [res["name_to_id"]["slide1_img1.png"]])
+        self.assertEqual(slides[1]["questions"][0]["hotspot"]["image_id"], res["name_to_id"]["slide2_img1.png"])
+
+        new_tid = self.storage.wipe_all_data()
+        self.assertEqual(len(self.storage.list_threads()), 1)
+        self.assertEqual(self.storage.list_threads()[0]["id"], new_tid)
+        self.assertEqual(self.storage.list_files(new_tid), [])
+        self.assertIsNone(self.storage.get_staged_draft(new_tid))
+
+    def test_pptx_layered_extraction_groups_overlays_notes_and_legacy_ppt(self) -> None:
+        import struct
+        from io import BytesIO
+        from PIL import Image
+        from pptx import Presentation
+        from pptx.chart.data import CategoryChartData
+        from pptx.enum.chart import XL_CHART_TYPE
+        from pptx.enum.shapes import MSO_SHAPE
+        from pptx.util import Inches
+
+        img_buf = BytesIO()
+        Image.new("RGB", (80, 60), color=(25, 90, 140)).save(img_buf, format="PNG")
+        img_bytes = img_buf.getvalue()
+
+        prs = Presentation()
+        s1 = prs.slides.add_slide(prs.slide_layouts[1])
+        s1.shapes.title.text = "Hepatic CT Case"
+        s1.shapes.add_picture(BytesIO(img_bytes), Inches(1), Inches(1.5), Inches(4), Inches(4))
+
+        grp = s1.shapes.add_group_shape()
+        ov = grp.shapes.add_shape(MSO_SHAPE.OVAL, Inches(2), Inches(2.5), Inches(1), Inches(1))
+        ov.text = "Lesion marker"
+
+        tbl = s1.shapes.add_table(2, 2, Inches(5.5), Inches(1.5), Inches(3), Inches(1.2)).table
+        tbl.cell(0, 0).text = "Metric"
+        tbl.cell(0, 1).text = "Value"
+        tbl.cell(1, 0).text = "Size"
+        tbl.cell(1, 1).text = "2.4 cm"
+        s1.notes_slide.notes_text_frame.text = "Confirmed hepatic artery pseudoaneurysm."
+
+        s2 = prs.slides.add_slide(prs.slide_layouts[5])
+        s2.shapes.title.text = "Summary"
+        s2.shapes.add_picture(BytesIO(img_bytes), Inches(1), Inches(1.5), Inches(2), Inches(2))
+        chart_data = CategoryChartData()
+        chart_data.categories = ["Pre", "Post"]
+        chart_data.add_series("Flow", (12.0, 2.5))
+        s2.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(4), Inches(1.5), Inches(4), Inches(3), chart_data)
+
+        deck_buf = BytesIO()
+        prs.save(deck_buf)
+
+        rec = ingest_uploaded_file(
+            self.storage,
+            self.thread_id,
+            "radiology_case.pptx",
+            deck_buf.getvalue(),
+            upload_dir=self.upload_dir,
+        )
+        self.assertEqual(rec["category"], "pptx")
+        self.assertEqual(rec["metadata"]["slides"], 2)
+        self.assertEqual(rec["metadata"]["images"], 1)
+        self.assertEqual(rec["metadata"]["notes_slides"], 1)
+
+        extracted_ids = rec["metadata"]["extracted_image_ids"]
+        self.assertEqual(len(extracted_ids), 1)
+        img_rec = self.storage.get_file(extracted_ids[0])
+        self.assertIsNotNone(img_rec)
+        self.assertEqual(img_rec["category"], "image")
+
+        preview = rec["preview_text"]
+        self.assertIn("Layers (back-to-front Z-order)", preview)
+        self.assertIn("[Group:", preview)
+        self.assertIn(f"[Attachment id={extracted_ids[0]}", preview)
+        self.assertIn("Image Overlay & Hotspot Mapping", preview)
+        self.assertIn("Lesion marker", preview)
+        self.assertIn("| Metric | Value |", preview)
+        self.assertIn("#### Speaker Notes Layer", preview)
+        self.assertIn("Confirmed hepatic artery pseudoaneurysm.", preview)
+        self.assertIn("Flow=[12.0, 2.5]", preview)
+
+        text_bytes = "Legacy PPT Slide Title".encode("utf-16-le")
+        ole_hdr = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 16
+        atom = struct.pack("<HHI", 0x0000, 0x0FA0, len(text_bytes)) + text_bytes
+        ppt_rec = ingest_uploaded_file(
+            self.storage,
+            self.thread_id,
+            "legacy_deck.ppt",
+            ole_hdr + atom,
+            upload_dir=self.upload_dir,
+        )
+        self.assertEqual(ppt_rec["category"], "pptx")
+        self.assertIn("Legacy PPT Slide Title", ppt_rec["preview_text"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
 from actions.base import BaseTargetAdapter, FieldSpec, TargetSchema
+from actions.case_api import CASE_CATEGORIES, normalize_case_payload, to_case_json
 from core.config import DEFAULT_SETTINGS
 from core.storage import Storage
 
@@ -364,6 +366,110 @@ class CustomFormAdapter(_RecordAdapterMixin, BaseTargetAdapter):
         return self._rollback_new_record(audit_entry, "custom record")
 
 
+class CaseBuilderAdapter(_RecordAdapterMixin, BaseTargetAdapter):
+    """Built-in interactive multi-slide case target with 5 question types and media IDs."""
+
+    TARGET_ID = "case_builder"
+
+    def __init__(self, storage: Storage) -> None:
+        self.storage = storage
+
+    def get_schema(self) -> TargetSchema:
+        return TargetSchema(
+            target_id=self.TARGET_ID,
+            name="Interactive Case Builder",
+            description=(
+                "Multi-slide case with case_name, case_category, thumbnail_id, case_description, "
+                "and slides_json supporting MCQ, Fill in the blanks, Mark the spot, Jumbling, and Rapid."
+            ),
+            target_type="case",
+            fields=[
+                FieldSpec(key="case_name", label="Case Name", field_type="text", required=True),
+                FieldSpec(
+                    key="case_category",
+                    label="Case Category",
+                    field_type="select",
+                    options=list(CASE_CATEGORIES),
+                ),
+                FieldSpec(key="thumbnail_id", label="Thumbnail Attachment ID", field_type="text"),
+                FieldSpec(key="case_description", label="Case Description", field_type="textarea", required=True),
+                FieldSpec(key="slides_json", label="Slides JSON", field_type="textarea", required=True),
+            ],
+        )
+
+    def validate(
+        self,
+        payload: dict[str, Any],
+        valid_file_ids: set[str] | None = None,
+    ) -> tuple[dict[str, Any], list[str], list[str]]:
+        normalized = dict(payload)
+        source_thread_id = str(normalized.pop("source_thread_id", "") or "").strip()
+        normalized.pop("case_json", None)
+        if "case_category" not in normalized and "category" in normalized:
+            normalized["case_category"] = normalized.pop("category")
+        if "slides" in normalized:
+            normalized["slides_json"] = normalized.pop("slides")
+        if isinstance(normalized.get("slides_json"), (list, dict)):
+            normalized["slides_json"] = json.dumps(normalized["slides_json"], ensure_ascii=False)
+        cleaned, missing, warnings = super().validate(normalized)
+        if cleaned.get("slides_json") or cleaned.get("case_category") or cleaned.get("case_description"):
+            norm_case, case_warnings = normalize_case_payload(
+                {
+                    "case_name": cleaned.get("case_name") or "Untitled Case",
+                    "case_category": cleaned.get("case_category") or "Bundle",
+                    "thumbnail_id": cleaned.get("thumbnail_id") or "",
+                    "case_description": cleaned.get("case_description") or "",
+                    "slides_json": cleaned.get("slides_json") or "[]",
+                },
+                valid_file_ids=valid_file_ids,
+            )
+            cleaned["case_category"] = norm_case["category"]
+            if cleaned.get("case_description"):
+                cleaned["case_description"] = norm_case["case_description"]
+            if norm_case["thumbnail_id"]:
+                cleaned["thumbnail_id"] = norm_case["thumbnail_id"]
+            else:
+                cleaned.pop("thumbnail_id", None)
+            if cleaned.get("slides_json"):
+                cleaned["slides_json"] = json.dumps(norm_case["slides"], ensure_ascii=False)
+                if not norm_case["slides"]:
+                    warnings.append("`Slides JSON` should contain at least one slide.")
+            warnings.extend(w for w in case_warnings if w not in warnings)
+        if source_thread_id:
+            cleaned["source_thread_id"] = source_thread_id
+        return cleaned, missing, warnings
+
+    def read_state(self) -> list[dict[str, Any]]:
+        return self.storage.list_target_records(self.TARGET_ID)
+
+    def apply(self, payload: dict[str, Any], summary: str = "") -> dict[str, Any]:
+        cleaned, missing, _ = self.validate(payload)
+        if missing:
+            return {"ok": False, "error": f"Missing required fields: {missing}", "missing_fields": missing}
+        norm_case, _ = normalize_case_payload(cleaned)
+        cleaned["case_json"] = to_case_json(norm_case, storage=self.storage)
+        title = str(cleaned["case_name"])[:80]
+        return self._commit_new_record(
+            self.TARGET_ID,
+            title=title,
+            cleaned=cleaned,
+            status="published",
+            action_type="create_case",
+            summary=summary or f"Uploaded case: {title}",
+        )
+
+    def update_record(self, record_id: int, payload: dict[str, Any], summary: str = "") -> dict[str, Any]:
+        cleaned, missing, _ = self.validate(payload)
+        if missing:
+            return {"ok": False, "error": f"Missing required fields: {missing}", "missing_fields": missing}
+        norm_case, _ = normalize_case_payload(cleaned)
+        cleaned["case_json"] = to_case_json(norm_case, storage=self.storage)
+        return super().update_record(record_id, cleaned, summary=summary or f"Updated case: {cleaned['case_name']}")
+
+    def rollback(self, audit_entry: dict[str, Any]) -> dict[str, Any]:
+        return self._rollback_new_record(audit_entry, "case")
+
+
 class TargetManager:
     """Registry managing all built-in and custom target adapters."""
 
@@ -373,6 +479,7 @@ class TargetManager:
             VendorOnboardingAdapter.TARGET_ID: VendorOnboardingAdapter(storage),
             CmsPublisherAdapter.TARGET_ID: CmsPublisherAdapter(storage),
             SettingsConsoleAdapter.TARGET_ID: SettingsConsoleAdapter(storage),
+            CaseBuilderAdapter.TARGET_ID: CaseBuilderAdapter(storage),
         }
 
     @staticmethod

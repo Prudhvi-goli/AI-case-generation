@@ -1,4 +1,4 @@
-"""Main Streamlit entrypoint with top navigation, left thread sidebar, and right developer drawer."""
+"""Main Streamlit entrypoint with left thread sidebar, main workspace, and developer drawer."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _init_control_defaults(target_manager: TargetManager) -> tuple[list[str], li
 
     targets = [t for t in target_manager.list_targets() if t["target_type"] == "form"]
     lock_options = [AUTO_TARGET_OPTION] + [t["target_id"] for t in targets]
-    lock_labels = {AUTO_TARGET_OPTION: "Auto (all forms)"} | {
+    lock_labels = {AUTO_TARGET_OPTION: "Auto (all targets)"} | {
         t["target_id"]: f"Only: {t['name']}" for t in targets
     }
     if (
@@ -85,13 +85,49 @@ def _open_developer_drawer(target_manager: TargetManager) -> None:
     else:
         st.warning("Add `GEMINI_API_KEY` in `.env` or above.")
 
-    st.caption("Form Targets (MCP-Ready)")
+    st.caption("Targets (MCP-Ready)")
     for target in [t for t in target_manager.list_targets() if t["target_type"] == "form"]:
         tag = "Custom" if target["is_custom"] else "Built-in"
         st.caption(f"• **{target['name']}** (`{tag}`)")
 
 
-def _render_left_threads_sidebar(storage: Storage, thread_id: str) -> None:
+def _load_saved_case(
+    storage: Storage, target_manager: TargetManager, current_thread_id: str, rec: dict, open_preview: bool
+) -> None:
+    """Restore a saved case record into its thread draft for previewing or AI editing."""
+    data = dict(rec.get("data") or {})
+    src_tid = str(data.get("source_thread_id") or "")
+    valid_tids = {t["id"] for t in storage.list_threads()}
+    target_tid = src_tid if src_tid in valid_tids else current_thread_id
+    adapter = target_manager.get_adapter("case_builder")
+    storage.save_staged_draft(
+        target_tid,
+        {
+            "target_id": "case_builder",
+            "target_name": adapter.get_schema().name if adapter else "Interactive Case Builder",
+            "record_id": int(rec["id"]),
+            "fields": {
+                "case_name": data.get("case_name", rec.get("title", "Untitled Case")),
+                "case_category": data.get("case_category", "Bundle"),
+                "thumbnail_id": data.get("thumbnail_id", ""),
+                "case_description": data.get("case_description", ""),
+                "slides_json": data.get("slides_json", "[]"),
+            },
+            "missing_fields": [],
+            "warnings": [],
+            "source_map": {},
+            "diffs": [],
+            "notes": f"Loaded saved case #{rec['id']}",
+        },
+    )
+    st.session_state["active_thread_id"] = target_tid
+    st.session_state[f"case_dirty_{target_tid}"] = False
+    st.session_state["active_view"] = "preview" if open_preview else "studio"
+    st.session_state["ai_drawer_open"] = not open_preview
+    st.rerun()
+
+
+def _render_left_threads_sidebar(storage: Storage, target_manager: TargetManager, thread_id: str) -> None:
     with st.sidebar:
         st.markdown("### Chats & Vault")
         if st.button(
@@ -132,6 +168,36 @@ def _render_left_threads_sidebar(storage: Storage, thread_id: str) -> None:
                                 st.session_state["active_thread_id"] = storage.ensure_default_thread()
                             st.rerun()
 
+        case_adapter = target_manager.get_adapter("case_builder")
+        saved_cases = case_adapter.read_state() if case_adapter else []
+        if saved_cases:
+            cases_exp = st.expander(
+                f"Saved cases ({len(saved_cases)})",
+                icon=":material/folder_special:",
+                expanded=True,
+                on_change="rerun",
+                key="saved_cases_exp",
+            )
+            if cases_exp.open:
+                with cases_exp:
+                    for rec in saved_cases[:20]:
+                        cat = str((rec.get("data") or {}).get("case_category") or "Bundle")
+                        st.markdown(f"**#{rec['id']} {rec['title'][:26]}**")
+                        st.caption(cat)
+                        with st.container(horizontal=True, gap="xsmall"):
+                            if st.button(
+                                "Preview",
+                                icon=":material/visibility:",
+                                key=f"load_case_prev_{rec['id']}",
+                            ):
+                                _load_saved_case(storage, target_manager, thread_id, rec, open_preview=True)
+                            if st.button(
+                                "Edit",
+                                icon=":material/edit:",
+                                key=f"load_case_edit_{rec['id']}",
+                            ):
+                                _load_saved_case(storage, target_manager, thread_id, rec, open_preview=False)
+
         st.caption("Demo & File Vault")
         if st.button("Load Demo Sample Pack", icon=":material/inventory_2:", width="stretch", key="load_samples_btn"):
             added = load_sample_pack(storage, thread_id)
@@ -140,15 +206,22 @@ def _render_left_threads_sidebar(storage: Storage, thread_id: str) -> None:
 
         files = storage.list_files(thread_id)
         if not files:
-            st.caption("Attach PNG/JPG, PDF, DOCX, or XLSX/CSV in the chat bar.")
-        for f in files[:20]:
+            st.caption("Attach PNG/JPG, PDF, DOCX, PPTX, Excel, or ZIP in the AI chat drawer.")
+        for f in files[:40]:
             icon = CATEGORY_ICONS.get(f["category"], ":material/attach_file:")
-            exp = st.expander(f["filename"], icon=icon, on_change="rerun")
+            exp = st.expander(f["filename"], icon=icon, on_change="rerun", key=f"file_exp_{f['id']}")
             if exp.open:
                 with exp:
                     st.caption(f"ID: `{f['id']}` • {f['size_bytes']:,} bytes")
                     if f.get("metadata", {}).get("warning"):
                         st.warning(f["metadata"]["warning"])
+                    elif f["category"] == "pptx":
+                        meta = f.get("metadata", {})
+                        st.caption(
+                            f"{meta.get('slides', 0)} slide(s) • "
+                            f"{meta.get('layers', 0)} layer(s) • "
+                            f"{meta.get('images', 0)} image(s)"
+                        )
                     elif f["category"] == "image" and Path(f["path"]).exists():
                         st.image(f["path"], width="stretch", alt=f"Uploaded image {f['filename']}")
                     if f.get("preview_text"):
@@ -161,28 +234,25 @@ def _render_left_threads_sidebar(storage: Storage, thread_id: str) -> None:
 inject_viewport_lock_css()
 storage, target_manager, thread_id = get_studio_context()
 _, _, _, resolved_key = _init_control_defaults(target_manager)
-_render_left_threads_sidebar(storage, thread_id)
 
-with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", key="dev_bar_trigger"):
-    dev_label = "Developer" if resolved_key else "Developer (Key needed)"
-    if st.button(dev_label, icon=":material/tune:", type="tertiary", key="open_dev_drawer_btn"):
-        _open_developer_drawer(target_manager)
+if st.session_state.get("active_view", "studio") != "preview":
+    _render_left_threads_sidebar(storage, target_manager, thread_id)
+
+    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center", key="dev_bar_trigger"):
+        dev_label = "Developer" if resolved_key else "Developer (Key needed)"
+        if st.button(dev_label, icon=":material/tune:", type="tertiary", key="open_dev_drawer_btn"):
+            st.session_state["ai_drawer_open"] = False
+            st.session_state["_opening_dev_drawer"] = True
+            _open_developer_drawer(target_manager)
 
 pages = [
     st.Page(
         "app_pages/studio.py",
-        title="Studio",
+        title="Case Studio",
         icon=":material/auto_awesome:",
         url_path="studio",
         default=True,
-        help="Chat with Gemini and attach multimodal files to fill forms.",
-    ),
-    st.Page(
-        "app_pages/forms.py",
-        title="Forms",
-        icon=":material/assignment:",
-        url_path="forms",
-        help="Review staged form drafts, inspect printed saved forms, and roll back actions.",
+        help="Create cases with AI using chat and multimodal attachments.",
     ),
 ]
 

@@ -1,70 +1,119 @@
 [theme]
-font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap"
-headingFont = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@600;700&display=swap"
+
+font = "'Poppins':https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
+
+headingFont = "'Poppins':https://fonts.googleapis.com/css2?family=Poppins:wght@600;700&display=swap"
+
 codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+
 baseFontSize = 14
+
 baseFontWeight = 400
+
 codeFontSize = "13px"
+
 headingFontSizes = ["28px", "20px", "16px", "14px", "13px", "12px"]
+
 headingFontWeights = [600, 600, 600, 600, 600, 600]
+
 baseRadius = "large"
+
 buttonRadius = "full"
+
 showWidgetBorder = true
+
 showSidebarBorder = false
+
 linkUnderline = false
-paddingTop = "0.5rem"
-paddingBottom = "0.5rem"
 
+paddingTop = "0.5rem"
+
+paddingBottom = "0.5rem"
 [theme.sidebar]
+
 paddingTop = "0.5rem"
+
 paddingBottom = "0.5rem"
-
 [theme.light]
-primaryColor = "#C2410C"
-backgroundColor = "#FBF9F4"
-secondaryBackgroundColor = "#F2EDE3"
-codeBackgroundColor = "#F2EDE3"
-textColor = "#1F1A14"
-linkColor = "#B23C0B"
-borderColor = "#E5DDCF"
-codeTextColor = "#4A4036"
-dataframeBorderColor = "#E5DDCF"
-dataframeHeaderBackgroundColor = "#F5F0E7"
-dataframeHeaderTextColor = "#5E554A"
 
+primaryColor = "#5B4BDB"
+
+backgroundColor = "#F5F7FB"
+
+secondaryBackgroundColor = "#F4F4F5"
+
+codeBackgroundColor = "#F4F4F5"
+
+textColor = "#1F2937"
+
+linkColor = "#6842EF"
+
+borderColor = "#E5E7EB"
+
+codeTextColor = "#252B42"
+
+dataframeBorderColor = "#E5E7EB"
+
+dataframeHeaderBackgroundColor = "#E8ECF3"
+
+dataframeHeaderTextColor = "#252B42"
 [theme.dark]
-primaryColor = "#D97757"
-backgroundColor = "#141413"
-secondaryBackgroundColor = "#1E1E1C"
-codeBackgroundColor = "#1E1E1C"
-textColor = "#F4F3EE"
-linkColor = "#F0956A"
-borderColor = "#32302B"
-codeTextColor = "#D6D3C9"
-dataframeBorderColor = "#32302B"
-dataframeHeaderBackgroundColor = "#1A1917"
-dataframeHeaderTextColor = "#B8B4A8"
 
+primaryColor = "#6A5AE0"
+
+backgroundColor = "#09090B"
+
+secondaryBackgroundColor = "#252B42"
+
+codeBackgroundColor = "#252B42"
+
+textColor = "#FFFFFF"
+
+linkColor = "#8D7BE6"
+
+borderColor = "#61666A"
+
+codeTextColor = "#F4F4F5"
+
+dataframeBorderColor = "#61666A"
+
+dataframeHeaderBackgroundColor = "#252B42"
+
+dataframeHeaderTextColor = "#FFFFFF"
 [theme.light.sidebar]
-backgroundColor = "#F4EFE6"
-secondaryBackgroundColor = "#EAE3D6"
-codeBackgroundColor = "#EAE3D6"
-textColor = "#1F1A14"
-borderColor = "#E0D7C7"
-primaryColor = "#C2410C"
-linkColor = "#B23C0B"
 
+backgroundColor = "#F5F7FB"
+
+secondaryBackgroundColor = "#E8ECF3"
+
+codeBackgroundColor = "#F4F4F5"
+
+textColor = "#1F2937"
+
+borderColor = "#E5E7EB"
+
+primaryColor = "#5B4BDB"
+
+linkColor = "#6842EF"
 [theme.dark.sidebar]
-backgroundColor = "#1A1917"
-secondaryBackgroundColor = "#242320"
-codeBackgroundColor = "#242320"
-textColor = "#F4F3EE"
-borderColor = "#32302B"
-primaryColor = "#D97757"
-linkColor = "#F0956A"
 
+backgroundColor = "#09090B"
+
+secondaryBackgroundColor = "#252B42"
+
+codeBackgroundColor = "#252B42"
+
+textColor = "#FFFFFF"
+
+borderColor = "#61666A"
+
+primaryColor = "#6A5AE0"
+
+linkColor = "#8D7BE6"
 [server]
-maxUploadSize = 50
 
+maxUploadSize = 50
 [browser]
+
 gatherUsageStats = false
+ 

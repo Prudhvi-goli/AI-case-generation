@@ -258,7 +258,61 @@ def _render_printed_form(schema: TargetSchema, record: dict[str, Any]) -> None:
                 st.markdown(_format_printed_value(data.get(spec.key)))
 
 
-def render_forms_page(storage: Storage, target_manager: TargetManager) -> None:
+@st.dialog("Create form target", width="medium", icon=":material/add_circle:")
+def _open_add_form_dialog(storage: Storage, thread_id: str) -> None:
+    """Modal dialog for creating a new custom form target or importing a template."""
+    with st.form("add_form_target_dialog_form"):
+        name = st.text_input("Form name", placeholder="e.g., Expense Claim Form")
+        desc = st.text_input("Description", placeholder="What is this form used for?")
+        fields_raw = st.text_area(
+            "Fields (key | Label | type | required | comma options)",
+            value=(
+                "employee_name | Employee Name | text | yes |\n"
+                "expense_amount | Amount (USD) | number | yes |\n"
+                "category | Category | select | yes | Travel, Software, Meals\n"
+                "receipt_date | Date | date | yes |"
+            ),
+            height=120,
+        )
+        if st.form_submit_button("Create form target", icon=":material/check_circle:", type="primary"):
+            if not name.strip():
+                st.error("Provide a form name.")
+            else:
+                target_id = "custom_" + (re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "form")
+                parsed_fields = _parse_custom_fields_lines(fields_raw)
+                if not parsed_fields:
+                    st.error("Add at least one valid field line.")
+                else:
+                    storage.save_custom_schema(target_id, name.strip(), desc.strip() or name.strip(), parsed_fields)
+                    st.session_state["pending_active_form_view"] = target_id
+                    st.session_state["selected_target_lock"] = target_id
+                    st.toast(f"Created `{name.strip()}`", icon=":material/check_circle:")
+                    st.rerun()
+
+    st.caption("Or generate from an uploaded template (.docx / .xlsx / .csv):")
+    uploaded_tmpl = st.file_uploader(
+        "Upload template file",
+        type=["docx", "xlsx", "xlsm", "csv"],
+        key=f"dlg_tmpl_up_{thread_id}",
+    )
+    if st.button(
+        "Create from template",
+        icon=":material/upload_file:",
+        disabled=uploaded_tmpl is None,
+        key=f"dlg_use_tmpl_{thread_id}",
+    ):
+        if uploaded_tmpl is not None:
+            rec = ingest_uploaded_file(storage, thread_id, uploaded_tmpl.name, uploaded_tmpl.getvalue())
+            ok, msg = _register_template_as_target(storage, rec)
+            if ok:
+                st.session_state["pending_active_form_view"] = st.session_state["selected_target_lock"]
+                st.toast(msg, icon=":material/check_circle:")
+                st.rerun()
+            else:
+                st.warning(msg)
+
+
+def render_forms_page(storage: Storage, target_manager: TargetManager, thread_id: str = "") -> None:
     """Render the dedicated printed-form viewer, opt-in editor, and submission page."""
     targets = [t for t in target_manager.list_targets() if t["target_type"] == "form"]
     if not targets:
@@ -266,25 +320,36 @@ def render_forms_page(storage: Storage, target_manager: TargetManager) -> None:
         return
 
     target_ids = [t["target_id"] for t in targets]
+    if pending_target := st.session_state.pop("pending_active_form_view", None):
+        if pending_target in target_ids:
+            st.session_state["active_form_view"] = pending_target
     if "active_form_view" not in st.session_state or st.session_state["active_form_view"] not in target_ids:
         st.session_state["active_form_view"] = target_ids[0]
 
-    selected_id = st.selectbox(
-        "Active form target",
-        options=target_ids,
-        format_func=lambda tid: next(t["name"] for t in targets if t["target_id"] == tid),
-        key="active_form_view",
-    )
+    with st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
+        selected_id = st.selectbox(
+            "Active form target",
+            options=target_ids,
+            format_func=lambda tid: next(t["name"] for t in targets if t["target_id"] == tid),
+            key="active_form_view",
+        )
+        if st.button("Add", icon=":material/add:", key="add_form_target_btn"):
+            _open_add_form_dialog(storage, thread_id or "default")
+
     adapter = target_manager.get_adapter(selected_id)
     if not adapter:
         return
     schema = adapter.get_schema()
     records = adapter.read_state()
     new_mode_key = f"form_new_mode_{selected_id}"
+    blank_seq_key = f"form_blank_seq_{selected_id}"
     is_new_mode = bool(st.session_state.get(new_mode_key, False)) or not records
     if records:
         rec_ids = [r["id"] for r in records]
         rec_key = f"form_record_{selected_id}"
+        if pending_rec := st.session_state.pop(f"pending_form_record_{selected_id}", None):
+            if pending_rec in rec_ids:
+                st.session_state[rec_key] = pending_rec
         if rec_key not in st.session_state or st.session_state[rec_key] not in rec_ids:
             st.session_state[rec_key] = rec_ids[0]
         rec_labels = {
@@ -304,6 +369,7 @@ def render_forms_page(storage: Storage, target_manager: TargetManager) -> None:
                     st.rerun()
             else:
                 if st.button("New blank form", icon=":material/add:", key=f"new_blank_{selected_id}"):
+                    st.session_state[blank_seq_key] = int(st.session_state.get(blank_seq_key, 0)) + 1
                     st.session_state[new_mode_key] = True
                     st.rerun()
     else:
@@ -411,13 +477,20 @@ def render_forms_page(storage: Storage, target_manager: TargetManager) -> None:
                 )
         return
 
-    st.caption(f"Fill out **{schema.name}** directly below:")
-    with st.form(f"manual_form_{selected_id}", border=True):
-        vals = _render_dynamic_inputs(schema.fields, {}, key_prefix=f"man_{selected_id}")
+    blank_seq = int(st.session_state.get(blank_seq_key, 0))
+    if records:
+        st.caption(
+            f"Creating a new submission for **{schema.name}** "
+            f"({len(records)} existing submission{'s' if len(records) != 1 else ''} preserved):"
+        )
+    else:
+        st.caption(f"Fill out **{schema.name}** directly below:")
+    with st.form(f"manual_form_{selected_id}_{blank_seq}", border=True):
+        vals = _render_dynamic_inputs(schema.fields, {}, key_prefix=f"man_{selected_id}_{blank_seq}")
         if st.form_submit_button("Submit form", icon=":material/check_circle:", type="primary"):
             res = adapter.apply(vals, summary=f"Manual submission to {schema.name}")
             if res.get("ok"):
-                st.session_state[f"form_record_{selected_id}"] = res.get("record_id")
+                st.session_state[f"pending_form_record_{selected_id}"] = res.get("record_id")
                 st.session_state[new_mode_key] = False
                 st.toast("Form submitted!", icon=":material/check_circle:")
                 st.rerun()

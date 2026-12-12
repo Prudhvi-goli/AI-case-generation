@@ -489,3 +489,24 @@ class Storage:
         """Remove any staged draft belonging to a thread."""
         with self._connect() as conn:
             conn.execute("DELETE FROM staged_drafts WHERE thread_id = ?", (thread_id,))
+
+    def wipe_all_data(self) -> str:
+        """Delete all threads, files, drafts, records, and audits, returning a fresh thread ID."""
+        with self._connect() as conn:
+            for table in (
+                "staged_drafts",
+                "messages",
+                "files",
+                "threads",
+                "custom_schemas",
+                "target_records",
+                "audit_log",
+                "settings_kv",
+            ):
+                conn.execute(f"DELETE FROM {table}")
+            now = _now()
+            conn.executemany(
+                "INSERT INTO settings_kv (key, value_json, updated_at) VALUES (?, ?, ?)",
+                [(k, _dumps(v), now) for k, v in DEFAULT_SETTINGS.items()],
+            )
+        return self.create_thread("New Workspace Thread")

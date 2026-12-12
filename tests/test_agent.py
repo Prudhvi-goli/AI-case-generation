@@ -12,6 +12,7 @@ from agent.gemini_service import (
     ResiliencePolicy,
     build_model_chain,
     classify_api_error,
+    generate_thread_title,
     run_agent_turn,
 )
 from agent.intent_router import build_system_instruction, parse_user_intent
@@ -254,6 +255,24 @@ class TestGeminiResilience(unittest.TestCase):
         self.assertFalse(result.stopped_early)
         self.assertEqual(result.staged_draft["target_id"], "onboarding_form")
         self.assertEqual(result.reply_text, "Staged Acme in Workbench.")
+
+    def test_generate_thread_title_cleans_ai_output_and_falls_back(self) -> None:
+        title = generate_thread_title(
+            api_key="real-key",
+            user_prompt="Read attached invoice and fill vendor onboarding",
+            reply_text="Staged NovaCloud Systems.",
+            client_factory=lambda k, t: _FakeClient(
+                lambda m, c, cfg: SimpleNamespace(text='"NovaCloud Vendor Onboarding."')
+            ),
+        )
+        self.assertEqual(title, "NovaCloud Vendor Onboarding")
+
+        fallback = generate_thread_title(
+            api_key="real-key",
+            user_prompt="Summarize invoice",
+            client_factory=lambda k, t: _FakeClient(lambda m, c, cfg: (_ for _ in ()).throw(RuntimeError("net"))),
+        )
+        self.assertEqual(fallback, "Summarize invoice")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any, Callable
 
+from actions.case_api import find_incomplete_questions
 from actions.exporters import export_document
 from actions.local_targets import TargetManager
 from actions.template_engine import fill_template_file
@@ -126,7 +127,10 @@ class ActionRegistry:
             },
             {
                 "name": "stage_action_draft",
-                "description": "Stage extracted values in the Action Workbench for user review before committing.",
+                "description": (
+                    "Stage extracted values in the Action Workbench for user review before committing. "
+                    "For `case_builder`, you may pass `slides` as a JSON array inside `fields` instead of stringifying `slides_json`."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -148,6 +152,41 @@ class ActionRegistry:
                         "notes": {"type": "string", "description": "Brief summary of staged values."},
                     },
                     "required": ["target_id", "fields"],
+                },
+            },
+            {
+                "name": "update_case_slide",
+                "description": (
+                    "Surgically add, edit, or remove a single slide or append/update questions on the active "
+                    "`case_builder` draft without re-sending unrelated slides."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "slide_no": {"type": "integer", "description": "1-based slide number to update or add."},
+                        "slide_title": {"type": "string", "description": "Optional slide title (e.g. 'Slide 7')."},
+                        "description": {"type": "string", "description": "Optional slide description."},
+                        "image_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Optional attachment IDs for this slide.",
+                        },
+                        "questions": {
+                            "type": "array",
+                            "items": {"type": "object"},
+                            "description": "Questions to append/merge (or replace if replace_questions=true).",
+                        },
+                        "replace_questions": {
+                            "type": "boolean",
+                            "description": "Set true to replace existing questions on this slide; false merges/appends.",
+                        },
+                        "remove_slide": {
+                            "type": "boolean",
+                            "description": "Set true to delete this slide from the case.",
+                        },
+                        "notes": {"type": "string", "description": "Brief summary of this edit."},
+                    },
+                    "required": ["slide_no"],
                 },
             },
             {
@@ -306,6 +345,9 @@ class ActionRegistry:
         if tool_name == "stage_action_draft":
             return self._stage_draft(args)
 
+        if tool_name == "update_case_slide":
+            return self._update_case_slide(args)
+
         if tool_name == "commit_staged_action":
             target_id = str(args.get("target_id", ""))
             if lock_err := self._check_target_lock(target_id):
@@ -366,23 +408,91 @@ class ActionRegistry:
         raw_fields = dict(args.get("fields") or {})
         record_id = args.get("record_id")
         diffs: list[dict[str, Any]] = []
+        existing_draft = self.storage.get_staged_draft(self.thread_id) if record_id is None else None
 
         if record_id is not None:
             existing = self.storage.get_target_record(int(record_id))
             if not existing or existing["target_id"] != target_id:
                 return {"ok": False, "error": f"Saved record #{record_id} not found for `{target_id}`."}
             merged_raw = {**existing["data"], **raw_fields}
-            cleaned, auto_missing, warnings = adapter.validate(merged_raw)
+            if target_id == "case_builder":
+                valid_ids = {
+                    f["id"] for f in self.storage.list_files(self.thread_id) if f.get("category") == "image"
+                }
+                cleaned, auto_missing, warnings = adapter.validate(merged_raw, valid_file_ids=valid_ids)
+            else:
+                cleaned, auto_missing, warnings = adapter.validate(merged_raw)
             for k, new_v in cleaned.items():
                 old_v = existing["data"].get(k)
                 if old_v != new_v:
                     diffs.append({"key": k, "old": old_v, "new": new_v})
         else:
-            cleaned, auto_missing, warnings = adapter.validate(raw_fields)
+            merged_fields = (
+                {**existing_draft.get("fields", {}), **raw_fields}
+                if existing_draft and existing_draft.get("target_id") == target_id
+                else raw_fields
+            )
+            if target_id == "case_builder" and hasattr(adapter, "validate"):
+                valid_ids = {
+                    f["id"] for f in self.storage.list_files(self.thread_id) if f.get("category") == "image"
+                }
+                cleaned, auto_missing, warnings = adapter.validate(merged_fields, valid_file_ids=valid_ids)
+            else:
+                cleaned, auto_missing, warnings = adapter.validate(merged_fields)
             diffs = adapter.preview_diff(cleaned)
+
+        if (
+            target_id == "case_builder"
+            and ("slides_json" in raw_fields or "slides" in raw_fields)
+            and "`slides_json` could not be parsed as JSON." in warnings
+        ):
+            return {
+                "ok": False,
+                "error": (
+                    "Could not parse `slides_json` cleanly; existing slides were preserved. "
+                    "Pass `fields.slides` as a native JSON array or call `update_case_slide` for single-slide edits."
+                ),
+            }
+
+        if target_id == "case_builder" and ("slides_json" in raw_fields or "slides" in raw_fields) and cleaned.get("slides_json"):
+            try:
+                parsed_slides = json.loads(cleaned["slides_json"])
+            except json.JSONDecodeError:
+                parsed_slides = []
+            if isinstance(parsed_slides, list) and parsed_slides:
+                q_issues = find_incomplete_questions(parsed_slides)
+                if q_issues:
+                    return {
+                        "ok": False,
+                        "error": (
+                            "Incomplete question structure; existing draft was preserved. Fix and retry: "
+                            + "; ".join(q_issues[:5])
+                        ),
+                    }
+
+        effective_record_id = (
+            record_id
+            if record_id is not None
+            else (
+                existing_draft.get("record_id")
+                if existing_draft and existing_draft.get("target_id") == target_id
+                else None
+            )
+        )
 
         declared_missing = [str(m) for m in (args.get("missing_fields") or [])]
         merged_missing = sorted(set(auto_missing) | set(declared_missing))
+        prev_sources = (
+            dict(existing_draft.get("source_map") or {})
+            if existing_draft and existing_draft.get("target_id") == target_id
+            else {}
+        )
+        merged_sources = {**prev_sources, **dict(args.get("source_map") or {})}
+        notes = str(args.get("notes") or "") or (
+            str(existing_draft.get("notes") or "")
+            if existing_draft and existing_draft.get("target_id") == target_id
+            else ""
+        )
 
         draft: dict[str, Any] = {
             "target_id": target_id,
@@ -390,11 +500,81 @@ class ActionRegistry:
             "fields": cleaned,
             "missing_fields": merged_missing,
             "warnings": warnings,
-            "source_map": dict(args.get("source_map") or {}),
+            "source_map": merged_sources,
             "diffs": diffs,
-            "notes": str(args.get("notes") or ""),
+            "notes": notes,
         }
-        if record_id is not None:
-            draft["record_id"] = int(record_id)
+        if effective_record_id is not None:
+            draft["record_id"] = int(effective_record_id)
         self.storage.save_staged_draft(self.thread_id, draft)
         return {"ok": True, "draft": draft}
+
+    def _update_case_slide(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Surgically add, update, or remove one slide on the active case_builder draft."""
+        if lock_err := self._check_target_lock("case_builder"):
+            return lock_err
+        slide_no = int(args.get("slide_no") or 1)
+        draft = self.storage.get_staged_draft(self.thread_id)
+        existing_fields = (
+            dict(draft.get("fields") or {})
+            if draft and draft.get("target_id") == "case_builder"
+            else {}
+        )
+        try:
+            slides = json.loads(existing_fields.get("slides_json") or "[]")
+            if not isinstance(slides, list):
+                slides = []
+        except json.JSONDecodeError:
+            slides = []
+
+        target_idx = next((i for i, s in enumerate(slides) if int(s.get("slide_no") or (i + 1)) == slide_no), None)
+
+        if args.get("remove_slide"):
+            if target_idx is not None:
+                slides.pop(target_idx)
+                for idx, s in enumerate(slides):
+                    s["slide_no"] = idx + 1
+        else:
+            current = dict(slides[target_idx]) if target_idx is not None else {"slide_no": slide_no, "slide_title": f"Slide {slide_no}", "description": "", "image_ids": [], "questions": []}
+            if args.get("slide_title") is not None:
+                current["slide_title"] = str(args["slide_title"])
+            if args.get("description") is not None:
+                current["description"] = str(args["description"])
+            if isinstance(args.get("image_ids"), list):
+                merged_imgs = list(dict.fromkeys([*(current.get("image_ids") or []), *args["image_ids"]]))
+                current["image_ids"] = merged_imgs if not args.get("replace_images") else list(args["image_ids"])
+
+            new_qs = args.get("questions") or []
+            if new_qs:
+                if args.get("replace_questions"):
+                    current["questions"] = list(new_qs)
+                else:
+                    existing_qs = list(current.get("questions") or [])
+                    for nq in new_qs:
+                        if not isinstance(nq, dict):
+                            continue
+                        nq_no = nq.get("question_no")
+                        match_idx = (
+                            next((i for i, q in enumerate(existing_qs) if q.get("question_no") == nq_no), None)
+                            if nq_no is not None
+                            else None
+                        )
+                        if match_idx is not None and nq_no <= len(existing_qs) and len(new_qs) == 1 and str(args.get("notes") or "").lower().find("append") == -1:
+                            existing_qs[match_idx] = nq
+                        else:
+                            existing_qs.append(nq)
+                    current["questions"] = existing_qs
+
+            if target_idx is not None:
+                slides[target_idx] = current
+            else:
+                slides.append(current)
+                slides.sort(key=lambda s: int(s.get("slide_no") or 999))
+
+        return self._stage_draft(
+            {
+                "target_id": "case_builder",
+                "fields": {"slides": slides},
+                "notes": str(args.get("notes") or f"Updated slide {slide_no}."),
+            }
+        )

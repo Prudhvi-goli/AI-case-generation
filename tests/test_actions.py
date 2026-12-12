@@ -210,6 +210,149 @@ class TestActionsAndRegistry(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["data"]["contract_amount"], 750)
 
+    def test_partial_case_builder_stage_preserves_existing_fields(self) -> None:
+        slides = [
+            {
+                "slide_no": 1,
+                "slide_title": "Slide - 1",
+                "image_ids": [],
+                "questions": [{"question_type": "MCQ", "question": "Q1", "options": ["A", "B"], "answer": "A"}],
+            }
+        ]
+        first = self.registry.execute(
+            "stage_action_draft",
+            {
+                "target_id": "case_builder",
+                "fields": {
+                    "case_name": "Liver Case",
+                    "case_category": "Liver",
+                    "case_description": "Original description.",
+                    "slides_json": slides,
+                },
+                "notes": "Initial draft",
+            },
+        )
+        self.assertTrue(first["ok"])
+
+        updated = self.registry.execute(
+            "stage_action_draft",
+            {
+                "target_id": "case_builder",
+                "fields": {"case_category": "Bleed"},
+            },
+        )
+        self.assertTrue(updated["ok"])
+        fields = updated["draft"]["fields"]
+        self.assertEqual(fields["case_category"], "Bleed")
+        self.assertEqual(fields["case_name"], "Liver Case")
+        self.assertEqual(fields["case_description"], "Original description.")
+        self.assertEqual(len(fields["slides_json"]), len(first["draft"]["fields"]["slides_json"]))
+
+    def test_broken_slides_json_repair_preserves_draft_and_update_case_slide(self) -> None:
+        import json
+
+        from actions.case_api import normalize_case_payload
+
+        mixed_escaped = (
+            '[{"slide_no": 1, "slide_title": "Slide 1", "image_ids": [], '
+            '"questions": [{"question_type": "MCQ", "question": "Q1?", '
+            '"options": ["Yes", "No"], "answer": "Yes", '
+            '"seconds_per_item": 10, "explanation": \\"Mixed quotes repaired cleanly."}]}]'
+        )
+        norm, warns = normalize_case_payload({"case_name": "Repair Test", "slides_json": mixed_escaped})
+        self.assertEqual(len(norm["slides"]), 1)
+        self.assertEqual(warns, [])
+
+        nested_q_str = (
+            '[{"question_no": 1, "question_type": "MCQ", "question": "Q1?", '
+            '"options": ["Yes", "No"], "answer": "Yes"}, '
+            '{"question_no": 2, "question_type": "Rapid", "question": "Rapid", '
+            '"items": [{"statement": "Test ______", "answer": "ok"}], "seconds_per_item": 15}]'
+        )
+        nested_str_slides = [
+            {
+                "slide_no": 1,
+                "slide_title": "Clinical Presentation",
+                "questions": [nested_q_str],
+            }
+        ]
+        norm_nested, warns_nested = normalize_case_payload({"case_name": "Nested", "slides": nested_str_slides})
+        self.assertEqual(warns_nested, [])
+        self.assertEqual(len(norm_nested["slides"][0]["questions"]), 2)
+        self.assertEqual(norm_nested["slides"][0]["questions"][0]["question"], "Q1?")
+        self.assertEqual(norm_nested["slides"][0]["questions"][1]["question_type"], "Rapid")
+
+        self.registry.execute(
+            "stage_action_draft",
+            {
+                "target_id": "case_builder",
+                "fields": {
+                    "case_name": "Vascular Case",
+                    "case_category": "Vascular",
+                    "case_description": "Angiogram deck",
+                    "slides": [
+                        {
+                            "slide_no": 1,
+                            "slide_title": "Slide 1",
+                            "questions": [{"question_type": "MCQ", "question": "Keep me?", "options": ["A", "B"], "answer": "A"}],
+                        }
+                    ],
+                },
+            },
+        )
+        bad = self.registry.execute(
+            "stage_action_draft",
+            {
+                "target_id": "case_builder",
+                "fields": {"slides_json": "[{not valid json at all"},
+            },
+        )
+        self.assertFalse(bad["ok"])
+        kept_slides = json.loads(self.storage.get_staged_draft(self.thread_id)["fields"]["slides_json"])
+        self.assertEqual(len(kept_slides), 1)
+
+        incomplete = self.registry.execute(
+            "stage_action_draft",
+            {
+                "target_id": "case_builder",
+                "fields": {
+                    "slides": [
+                        {
+                            "slide_no": 1,
+                            "slide_title": "Slide 1",
+                            "questions": [
+                                {"question_type": "Jumbling", "question": "Match?", "left_items": ["A", "B"]},
+                                {"question_type": "MCQ", "question": "Pick?", "options": []},
+                            ],
+                        }
+                    ]
+                },
+            },
+        )
+        self.assertFalse(incomplete["ok"])
+        self.assertIn("Jumbling", incomplete["error"])
+        self.assertIn("options", incomplete["error"])
+
+        patched = self.registry.execute(
+            "update_case_slide",
+            {
+                "slide_no": 7,
+                "slide_title": "Slide 7",
+                "questions": [
+                    {
+                        "question_type": "Rapid",
+                        "question": "Rapid vascular check",
+                        "seconds_per_item": 15,
+                        "items": [{"statement": "Coil target is ______.", "answer": "GDA"}],
+                    }
+                ],
+            },
+        )
+        self.assertTrue(patched["ok"])
+        final_slides = json.loads(patched["draft"]["fields"]["slides_json"])
+        self.assertEqual([s["slide_no"] for s in final_slides], [1, 7])
+        self.assertEqual(final_slides[1]["questions"][0]["seconds_per_item"], 15)
+
 
 if __name__ == "__main__":
     unittest.main()

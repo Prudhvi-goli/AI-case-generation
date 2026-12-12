@@ -1,4 +1,4 @@
-"""Native Streamlit UI components, badge helpers, and viewport-lock layout styles."""
+"""Native Streamlit UI components, badge helpers, and drawer/preview layout styles."""
 
 from __future__ import annotations
 
@@ -24,81 +24,78 @@ div:has(> .st-key-dev_bar_trigger) {
     overflow: visible !important;
     flex: 0 0 0 !important;
 }
-@media (min-width: 641px) {
-    .stMain:has(.st-key-studio_workspace) {
-        overflow: hidden !important;
-        height: 100dvh !important;
-    }
-    .stMain:has(.st-key-studio_workspace) > div:not(.stMainBlockContainer):not(.stBottom) {
-        display: none !important;
-        flex: 0 0 0 !important;
-    }
-    .stMain:has(.st-key-studio_workspace) > .stMainBlockContainer {
-        flex: 1 1 0% !important;
-        min-height: 0 !important;
-        height: auto !important;
-        padding-top: 3.75rem !important;
-        padding-bottom: 0 !important;
-        overflow: hidden !important;
-        display: flex !important;
-        flex-direction: column !important;
-    }
-    .stMain:has(.st-key-studio_workspace) > .stMainBlockContainer > .stVerticalBlock {
-        flex: 1 1 0% !important;
-        min-height: 0 !important;
-        height: 100% !important;
-        gap: 0.25rem !important;
-        display: flex !important;
-        flex-direction: column !important;
-    }
-    .stMain:has(.st-key-studio_workspace) > .stMainBlockContainer > .stVerticalBlock > div:has(> .st-key-dev_bar_trigger) {
-        flex: 0 0 auto !important;
-        height: auto !important;
-    }
-    .stMain:has(.st-key-studio_workspace) > .stMainBlockContainer > .stVerticalBlock > div:has(> .st-key-studio_workspace) {
-        flex: 1 1 0% !important;
-        min-height: 0 !important;
-        height: auto !important;
-        overflow: hidden !important;
-        display: flex !important;
-        flex-direction: column !important;
-    }
-    .st-key-studio_workspace {
-        flex: 1 1 0% !important;
-        min-height: 0 !important;
-        height: 100% !important;
-        max-width: 820px !important;
-        width: 100% !important;
-        margin-left: auto !important;
-        margin-right: auto !important;
-        overflow: hidden !important;
-        display: flex !important;
-        flex-direction: column !important;
-    }
-    .st-key-studio_workspace div:has(> .st-key-chat_pane) {
-        flex: 1 1 0% !important;
-        min-height: 0 !important;
-        height: 100% !important;
-        max-height: 100% !important;
-        overflow: hidden !important;
-    }
-    .st-key-chat_pane {
-        flex: 1 1 0% !important;
-        min-height: 0 !important;
-        height: 100% !important;
-        max-height: 100% !important;
-        padding-top: 1rem !important;
-        padding-bottom: 1.25rem !important;
-        overflow-y: auto !important;
-        overflow-x: hidden !important;
-        scrollbar-gutter: stable !important;
-        overflow-wrap: anywhere !important;
-        -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 22px, black calc(100% - 22px), transparent 100%);
-        mask-image: linear-gradient(to bottom, transparent 0%, black 22px, black calc(100% - 22px), transparent 100%);
-    }
+[role="dialog"]:has(.st-key-drawer_composer) {
+    display: flex !important;
+    flex-direction: column !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+}
+[role="dialog"]:has(.st-key-drawer_composer) > div:has(.st-key-drawer_composer) {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: hidden !important;
+    padding-top: 0.25rem !important;
+    padding-bottom: 0.75rem !important;
+}
+[role="dialog"]:has(.st-key-drawer_composer) > div:has(.st-key-drawer_composer) div:has(.st-key-chat_pane):has(.st-key-drawer_composer) {
+    display: flex !important;
+    flex-direction: column !important;
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    overflow: hidden !important;
+    gap: 0.35rem !important;
+}
+[role="dialog"]:has(.st-key-drawer_composer) [data-testid="stDialogContentEndPad"] {
+    display: none !important;
+    height: 0 !important;
+    flex: 0 0 0 !important;
+}
+.st-key-chat_pane {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    scrollbar-gutter: stable !important;
+    padding-top: 0.85rem !important;
+    padding-bottom: 1.25rem !important;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 22px, black calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, black 22px, black calc(100% - 22px), transparent 100%);
+}
+[role="dialog"]:has(.st-key-drawer_composer) div:has(.st-key-chat_pane):not(:has(.st-key-drawer_composer)):not(.st-key-chat_pane) {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: column !important;
+}
+[role="dialog"]:has(.st-key-drawer_composer) .st-key-chat_pane {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    height: 100% !important;
+    max-height: 100% !important;
+}
+[role="dialog"]:has(.st-key-drawer_composer) div:has(.st-key-drawer_composer):not(:has(.st-key-chat_pane)):not(.st-key-drawer_composer),
+[role="dialog"]:has(.st-key-drawer_composer) .st-key-drawer_composer {
+    flex: 0 0 auto !important;
+    height: auto !important;
+    margin-top: auto !important;
 }
 .st-key-chat_pane .stChatMessage > div:first-child:not([data-testid="stChatMessageContent"]) {
     display: none !important;
+}
+.st-key-chat_pane .stElementContainer:has([data-scroll-token]) {
+    height: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
 }
 .st-key-chat_pane .stChatMessage {
     background: transparent !important;
@@ -112,12 +109,14 @@ div:has(> .st-key-dev_bar_trigger) {
 .st-key-chat_pane .stChatMessage:has([aria-label="Chat message from user"]) > [data-testid="stChatMessageContent"] {
     flex: 0 1 auto !important;
     width: fit-content !important;
-    max-width: 74% !important;
+    max-width: 78% !important;
     margin: 0 0 0 auto !important;
     padding: 0.65rem 1rem !important;
     border-radius: 1.15rem 1.15rem 0.25rem 1.15rem !important;
-    background-color: rgba(194, 65, 12, 0.12) !important;
-    border: 1px solid rgba(194, 65, 12, 0.22) !important;
+    background-color: rgba(91, 75, 219, 0.14) !important;
+    background-color: color-mix(in srgb, var(--primary-color, #5B4BDB) 14%, transparent) !important;
+    border: 1px solid rgba(91, 75, 219, 0.28) !important;
+    border-color: color-mix(in srgb, var(--primary-color, #5B4BDB) 28%, transparent) !important;
 }
 .st-key-chat_pane .stChatMessage:has([aria-label="Chat message from user"]) > [data-testid="stChatMessageContent"] > .stVerticalBlock,
 .st-key-chat_pane .stChatMessage:has([aria-label="Chat message from user"]) > [data-testid="stChatMessageContent"] .stElementContainer,
@@ -137,48 +136,84 @@ div:has(> .st-key-dev_bar_trigger) {
     border: none !important;
     padding: 0.1rem 0.2rem !important;
 }
-.st-key-dev_bar_trigger {
-    position: fixed !important;
-    top: 0.45rem !important;
-    right: 9.25rem !important;
-    width: auto !important;
-    z-index: 999992 !important;
-    margin: 0 !important;
+.st-key-case_preview_page {
+    max-width: 1120px !important;
+    margin: 0 auto !important;
 }
-div:has(> .st-key-dev_bar_trigger) {
-    height: 0 !important;
-    min-height: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    overflow: visible !important;
-    flex: 0 0 0 !important;
+.st-key-preview_header_card,
+.st-key-preview_slide_card {
+    border-radius: 1rem !important;
 }
-@media (min-width: 641px) {
-    .stMain:has(.st-key-studio_workspace) > .stBottom {
-        position: static !important;
-        flex: 0 0 auto !important;
-    }
-    .stMain:has(.st-key-studio_workspace) > .stBottom > div > div {
-        max-width: 820px !important;
-        margin-left: auto !important;
-        margin-right: auto !important;
-        padding-top: 0.45rem !important;
-        padding-bottom: 0.75rem !important;
-    }
+.st-key-preview_header_card {
+    padding: 0.65rem 1.1rem !important;
+}
+.st-key-preview_header_card [data-testid="stColumn"] {
+    min-width: 0 !important;
+    overflow: hidden !important;
+}
+.st-key-preview_header_card h1,
+.st-key-preview_header_card h2,
+.st-key-preview_header_card h3,
+.st-key-preview_header_card h4,
+.st-key-preview_header_card [data-testid="stMarkdownContainer"] p {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    line-height: 1.32 !important;
+    overflow-wrap: anywhere !important;
+}
+.st-key-preview_thumb img {
+    border-radius: 0.6rem !important;
+    object-fit: cover !important;
+    aspect-ratio: 1 / 1 !important;
+}
+.st-key-preview_desc_clamp [data-testid="stMarkdownContainer"] p {
+    display: -webkit-box !important;
+    -webkit-line-clamp: 2 !important;
+    -webkit-box-orient: vertical !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    font-size: 0.875rem !important;
+    line-height: 1.35 !important;
 }
 </style>
 """
 
 
 def inject_viewport_lock_css() -> None:
-    """Lock the outer viewport so only inner chat and workbench panes scroll."""
+    """Inject developer trigger positioning, blurry chat pane fade, and preview card polish."""
     st.html(VIEWPORT_LOCK_CSS)
+
+
+def scroll_chat_to_bottom(scroll_token: str) -> None:
+    """Snap the AI drawer chat container to the latest message when opened or updated."""
+    st.html(
+        f"""
+        <div data-scroll-token="{scroll_token}" style="display:none;height:0;margin:0;padding:0;"></div>
+        <script>
+        (() => {{
+          const snap = () => {{
+            document.querySelectorAll(".st-key-chat_pane").forEach((pane) => {{
+              pane.scrollTop = pane.scrollHeight;
+            }});
+          }};
+          snap();
+          requestAnimationFrame(snap);
+          setTimeout(snap, 60);
+          setTimeout(snap, 180);
+        }})();
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
+
 
 CATEGORY_ICONS = {
     "image": ":material/image:",
     "pdf": ":material/picture_as_pdf:",
     "docx": ":material/description:",
+    "pptx": ":material/slideshow:",
     "excel": ":material/table_chart:",
+    "text": ":material/data_object:",
     "unsupported": ":material/warning:",
 }
 
@@ -186,7 +221,9 @@ CATEGORY_COLORS = {
     "image": "blue",
     "pdf": "orange",
     "docx": "violet",
+    "pptx": "primary",
     "excel": "green",
+    "text": "gray",
     "unsupported": "red",
 }
 
@@ -195,13 +232,13 @@ def render_empty_hero() -> None:
     """Render centered onboarding card when a conversation thread has no messages."""
     with st.container(border=True, gap="small"):
         st.subheader(
-            "What would you like to analyze or automate?",
+            "Create a case with AI",
             anchor=False,
             text_alignment="center",
         )
         st.markdown(
-            ":gray[Attach **Images, PDFs, Word (.docx), or Excel/CSV** files in the chat bar below. "
-            "Chat normally anytime, or stage form fills, CMS posts, settings updates, and Excel batches.]",
+            ":gray[Attach **Images, PDFs, Word (.docx), PowerPoint (.pptx), Excel/CSV, or ZIP** files below "
+            "or describe your case. Use **Preview** anytime to open the case preview.]",
             text_alignment="center",
         )
 

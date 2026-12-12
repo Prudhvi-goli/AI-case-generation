@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -87,6 +88,39 @@ def list_available_models(api_key: str) -> list[str]:
         return list(DEFAULT_MODELS)
 
 
+def generate_thread_title(
+    api_key: str,
+    user_prompt: str,
+    reply_text: str = "",
+    attachments: list[dict[str, Any]] | None = None,
+    model_name: str = "gemini-3.5-flash-lite",
+    client_factory: Callable[[str, int], Any] | None = None,
+) -> str:
+    """Generate a concise 3-6 word thread title using Gemini with safe fallback."""
+    fallback = (user_prompt.strip() or "New Chat")[:45]
+    if not api_key or api_key == "test-key":
+        return fallback
+    files_note = ", ".join(str(a.get("filename", "")) for a in (attachments or []) if a.get("filename"))
+    prompt = (
+        "Generate a concise 3 to 6 word title for this chat thread. "
+        "Return ONLY the plain title text with no quotes, emojis, or trailing punctuation.\n"
+        f"User message: {user_prompt[:300]}\n"
+        + (f"Files: {files_note}\n" if files_note else "")
+        + (f"Assistant summary: {reply_text[:200]}" if reply_text else "")
+    )
+    try:
+        client = (client_factory or _create_client)(api_key, 8_000)
+        resp = client.models.generate_content(
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=0.2, max_output_tokens=24),
+        )
+        cleaned = re.sub(r'^["\'\s]+|["\'\s.:;!?]+$', "", (resp.text or "").strip())
+        return cleaned[:60] if cleaned else fallback
+    except Exception:
+        return fallback
+
+
 def build_model_chain(
     primary_model: str,
     available_models: list[str] | None = None,
@@ -166,7 +200,8 @@ def _file_to_parts(file_record: dict[str, Any], remaining_media_budget: int) -> 
         return parts, used
 
     if file_record.get("preview_text"):
-        parts.append(types.Part.from_text(text=file_record["preview_text"][:14000]))
+        char_cap = 20000 if category == "pptx" else 14000
+        parts.append(types.Part.from_text(text=file_record["preview_text"][:char_cap]))
     return parts, used
 
 
@@ -343,7 +378,7 @@ def run_agent_turn(
                 output = tool_executor(call.name, args)
                 result.tool_trace.append({"tool": call.name, "args": args, "result": output})
 
-                if call.name == "stage_action_draft" and output.get("ok"):
+                if call.name in ("stage_action_draft", "update_case_slide") and output.get("ok"):
                     result.staged_draft = output.get("draft")
                 elif call.name in ("commit_staged_action", "run_excel_batch") and output.get("ok"):
                     result.committed_result = output
@@ -372,8 +407,8 @@ def run_agent_turn(
             missing = result.staged_draft.get("missing_fields") or []
             miss_txt = f" Missing required fields: {', '.join(missing)}." if missing else ""
             result.reply_text = (
-                f"Staged **{result.staged_draft.get('target_name', 'draft')}** in the Action Workbench.{miss_txt} "
-                "Review and click **Approve & Apply** in the right pane."
+                f"Staged **{result.staged_draft.get('target_name', 'draft')}** preview.{miss_txt} "
+                "Click **Preview** below the chat to review."
             )
         else:
             result.reply_text = f"⏱️ {exc}"

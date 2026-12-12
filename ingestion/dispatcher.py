@@ -13,6 +13,7 @@ from core.storage import Storage
 from ingestion.docx_parser import parse_docx
 from ingestion.excel_parser import parse_spreadsheet
 from ingestion.media import inspect_image, inspect_pdf
+from ingestion.pptx_parser import parse_pptx_layers
 
 EXT_CATEGORY = {
     ".png": ("image", "image/png"),
@@ -21,10 +22,17 @@ EXT_CATEGORY = {
     ".webp": ("image", "image/webp"),
     ".pdf": ("pdf", "application/pdf"),
     ".docx": ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ".pptx": ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+    ".ppsx": ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"),
+    ".potx": ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.template"),
+    ".ppt": ("pptx", "application/vnd.ms-powerpoint"),
     ".xlsx": ("excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     ".xlsm": ("excel", "application/vnd.ms-excel.sheet.macroEnabled.12"),
     ".csv": ("excel", "text/csv"),
     ".xls": ("excel", "application/vnd.ms-excel"),
+    ".json": ("text", "application/json"),
+    ".txt": ("text", "text/plain"),
+    ".md": ("text", "text/markdown"),
 }
 
 
@@ -73,11 +81,28 @@ def ingest_uploaded_file(
                 preview_text, metadata = inspect_pdf(raw_bytes)
             elif category == "docx":
                 preview_text, metadata = parse_docx(raw_bytes)
+            elif category == "pptx":
+                preview_text, metadata = parse_pptx_layers(
+                    raw_bytes,
+                    filename=safe_name,
+                    ext=ext,
+                    image_register_fn=lambda img_name, img_bytes: ingest_uploaded_file(
+                        storage,
+                        thread_id,
+                        img_name,
+                        img_bytes,
+                        upload_dir=upload_dir,
+                    ),
+                )
             elif category == "excel":
                 index_path = safe_path_within(
                     thread_dir, disk_path.with_suffix(disk_path.suffix + ".sheets.json")
                 )
                 preview_text, metadata = parse_spreadsheet(raw_bytes, ext, index_path)
+            elif category == "text":
+                decoded = raw_bytes.decode("utf-8", errors="replace")
+                preview_text = decoded[:16000]
+                metadata = {"chars": len(decoded), "truncated": len(decoded) > 16000}
             else:
                 metadata = {"warning": f"Unsupported file type `{ext or 'unknown'}`."}
                 preview_text = metadata["warning"]
